@@ -29,7 +29,7 @@ function hasSpatialOverlap(
     const minHorizSq = minHoriz * minHoriz;
     for (const ca of candidateSamples) {
       for (const ob of other.samples) {
-        if (Math.abs(ca.y - ob.y) < 6.5) {
+        if (Math.abs(ca.y - ob.y) < 8.5) {
           const dx = ca.x - ob.x;
           const dz = ca.z - ob.z;
           if (dx * dx + dz * dz < minHorizSq) {
@@ -361,6 +361,7 @@ export function generateLevel(options: {
           'seesaw_bridge',
           'gauntlet',
           'straight',
+          'straight',
           'narrow_beam',
           'tilted_deck',
           'wave_hills',
@@ -394,6 +395,7 @@ export function generateLevel(options: {
             'crumble_bridge',
             'seesaw_bridge',
             'gauntlet',
+            'straight',
             'straight',
             'straight',
             'narrow_beam',
@@ -430,6 +432,7 @@ export function generateLevel(options: {
             'crumble_bridge',
             'seesaw_bridge',
             'gauntlet',
+            'straight',
             'straight',
             'straight',
             'narrow_beam',
@@ -1017,6 +1020,33 @@ export function generateLevel(options: {
         kind = 'straight';
       } else {
         const seg = buildSegmentBase(kind, len, width, 0, safeDelta);
+        // Optional standalone rotating/sliding obstacle on wider curve/turn_90 midpoints!
+        if (kind === 'turn_90' && width >= 4.0 && obsRng.chance(0.38)) {
+          const midIdx = Math.floor(seg.samples.length / 2);
+          const pPrev = seg.samples[Math.max(0, midIdx - 1)];
+          const pNext = seg.samples[Math.min(seg.samples.length - 1, midIdx + 1)];
+          const pMid = seg.samples[midIdx];
+          const tYaw = Math.atan2(-(pNext.x - pPrev.x), -(pNext.z - pPrev.z));
+          const soloPool: Array<'tall_spinner' | 'sweeper' | 'sliding_gate' | 'stomper' | 'pusher_wall'> =
+            difficulty === 'easy'
+              ? ['sweeper', 'sliding_gate', 'stomper', 'pusher_wall']
+              : ['tall_spinner', 'sweeper', 'sliding_gate', 'stomper', 'pusher_wall'];
+          const ok = obsRng.pick(soloPool);
+          seg.obstacles.push({
+            id: `obs_${obsIdCounter++}`,
+            kind: ok,
+            position: {
+              x: pMid.x,
+              y: pMid.y + (ok === 'tall_spinner' ? 1.4 : ok === 'sweeper' ? 0.6 : ok === 'sliding_gate' || ok === 'pusher_wall' ? 0.95 : 0),
+              z: pMid.z,
+            },
+            yaw: tYaw,
+            width: ok === 'pusher_wall' ? width * 0.42 : ok === 'stomper' ? Math.min(2.4, width * 0.56) : width * 0.86,
+            speed: ok === 'stomper' ? (difficulty === 'hard' ? 2.2 : 1.7) : difficulty === 'hard' ? 1.55 : 1.1,
+            phase: obsRng.range(0, Math.PI * 2),
+            range: width * 0.34,
+          });
+        }
         const starPositions = is180 ? [5, 10, 15] : [4, 7, 10];
         for (const idx of starPositions) {
           const pt = seg.samples[Math.min(seg.samples.length - 1, idx)];
@@ -1036,6 +1066,33 @@ export function generateLevel(options: {
         kind = 'straight';
       } else {
         const seg = buildSegmentBase('curve', cLen, cWidth, 0, safeDelta);
+        // Optional standalone rotating/sliding obstacle on wider curves!
+        if (cWidth >= 4.0 && obsRng.chance(0.38)) {
+          const midIdx = Math.floor(seg.samples.length / 2);
+          const pPrev = seg.samples[Math.max(0, midIdx - 1)];
+          const pNext = seg.samples[Math.min(seg.samples.length - 1, midIdx + 1)];
+          const pMid = seg.samples[midIdx];
+          const tYaw = Math.atan2(-(pNext.x - pPrev.x), -(pNext.z - pPrev.z));
+          const soloPool: Array<'tall_spinner' | 'sweeper' | 'sliding_gate' | 'stomper' | 'pusher_wall'> =
+            difficulty === 'easy'
+              ? ['sweeper', 'sliding_gate', 'stomper', 'pusher_wall']
+              : ['tall_spinner', 'sweeper', 'sliding_gate', 'stomper', 'pusher_wall'];
+          const ok = obsRng.pick(soloPool);
+          seg.obstacles.push({
+            id: `obs_${obsIdCounter++}`,
+            kind: ok,
+            position: {
+              x: pMid.x,
+              y: pMid.y + (ok === 'tall_spinner' ? 1.4 : ok === 'sweeper' ? 0.6 : ok === 'sliding_gate' || ok === 'pusher_wall' ? 0.95 : 0),
+              z: pMid.z,
+            },
+            yaw: tYaw,
+            width: ok === 'pusher_wall' ? cWidth * 0.42 : ok === 'stomper' ? Math.min(2.4, cWidth * 0.56) : cWidth * 0.86,
+            speed: ok === 'stomper' ? (difficulty === 'hard' ? 2.2 : 1.7) : difficulty === 'hard' ? 1.55 : 1.1,
+            phase: obsRng.range(0, Math.PI * 2),
+            range: cWidth * 0.34,
+          });
+        }
         const starCount = rng.int(2, 3);
         for (let i = 1; i <= starCount; i++) {
           const idx = Math.min(
@@ -1663,9 +1720,9 @@ export function generateLevel(options: {
         megaStarsPlaced < 2 ? (megaStarsPlaced++, 5) : undefined
       );
     } else if (kind === 'gauntlet') {
-      // Exciting corridor with 2-4 INDEPENDENTLY SHUFFLED moving obstacles scaled to length!
-      const len = layoutRng.range(20, 40);
-      const obsCount = len > 31 ? 4 : len < 24 ? 2 : 3;
+      // Spaced-out corridor with 2-3 INDEPENDENTLY SHUFFLED moving obstacles (zero cramped overlap!)
+      const len = layoutRng.range(24, 42);
+      const obsCount = len > 34 ? 3 : 2;
       const width = difficulty === 'easy' ? Math.max(varyW(baseWidth, 0.9, 1.15), 8.6) : varyW(baseWidth + 1.2, 0.9, 1.22);
       const seg = buildSegmentBase('gauntlet', len, width, 0, 0);
       const speedMul = difficulty === 'easy' ? 0.62 : difficulty === 'medium' ? 1.05 : 1.48;
@@ -1764,6 +1821,25 @@ export function generateLevel(options: {
           range: 0,
         });
       }
+      // Optional solo moving obstacle well clear of the boost pad on longer ramps!
+      if (len >= 18 && obsRng.chance(0.35)) {
+        const dObs = len * 0.58;
+        const ok = obsRng.pick<'sliding_gate' | 'pusher_wall' | 'pendulum'>(['sliding_gate', 'pusher_wall', 'pendulum']);
+        seg.obstacles.push({
+          id: `obs_${obsIdCounter++}`,
+          kind: ok,
+          position: {
+            x: seg.start.x + fBefore.x * dObs,
+            y: seg.start.y + (delta * dObs) / len + (ok === 'sliding_gate' || ok === 'pusher_wall' ? 0.95 : 0),
+            z: seg.start.z + fBefore.z * dObs,
+          },
+          yaw: seg.startYaw,
+          width: ok === 'pusher_wall' ? seg.width * 0.42 : seg.width,
+          speed: difficulty === 'hard' ? 1.55 : 1.15,
+          phase: obsRng.range(0, Math.PI * 2),
+          range: seg.width * 0.32,
+        });
+      }
       addStar({
         x: seg.mid.x,
         y: seg.mid.y + 1.15,
@@ -1778,6 +1854,24 @@ export function generateLevel(options: {
             : layoutRng.range(1.9, 2.65);
       const len = layoutRng.range(11, 28);
       const seg = buildSegmentBase('bridge', len, width, 0, 0);
+      // Optional solo moving obstacle centered on longer bridges (before mud check!)
+      if (len >= 17 && obsRng.chance(0.32)) {
+        const ok = obsRng.pick<'sliding_gate' | 'pendulum' | 'sweeper'>(['sliding_gate', 'pendulum', 'sweeper']);
+        seg.obstacles.push({
+          id: `obs_${obsIdCounter++}`,
+          kind: ok,
+          position: {
+            x: seg.mid.x,
+            y: seg.mid.y + (ok === 'sweeper' ? 0.6 : ok === 'sliding_gate' ? 0.95 : 0),
+            z: seg.mid.z,
+          },
+          yaw: seg.startYaw,
+          width: ok === 'sweeper' ? seg.width * 0.86 : seg.width,
+          speed: difficulty === 'hard' ? 1.5 : 1.05,
+          phase: obsRng.range(0, Math.PI * 2),
+          range: seg.width * 0.32,
+        });
+      }
       if (difficulty !== 'easy' && rng.chance(0.45)) {
         tryAddSlowZone(
           seg,

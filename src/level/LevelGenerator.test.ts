@@ -194,6 +194,7 @@ describe('LevelGenerator', () => {
     let stomperCount = 0;
     let megaStarCount = 0;
     let nonSplitSlowCount = 0;
+    let soloMovingObsCount = 0;
     let backToBackPairs = 0;
     let minHpLen = Infinity;
     let maxHpLen = -Infinity;
@@ -247,6 +248,20 @@ describe('LevelGenerator', () => {
         if (seg.obstacles.some((o) => o.kind === 'smash_stack')) smashCount++;
         if (seg.obstacles.some((o) => o.kind === 'tall_spinner')) tallCount++;
         if (seg.obstacles.some((o) => o.kind === 'stomper')) stomperCount++;
+        if (
+          seg.kind !== 'gauntlet' &&
+          seg.obstacles.some(
+            (o) =>
+              o.kind === 'tall_spinner' ||
+              o.kind === 'sweeper' ||
+              o.kind === 'sliding_gate' ||
+              o.kind === 'pusher_wall' ||
+              o.kind === 'pendulum' ||
+              o.kind === 'stomper'
+          )
+        ) {
+          soloMovingObsCount++;
+        }
         if (seg.kind !== 'split_path' && seg.obstacles.some((o) => o.kind === 'slow_zone')) nonSplitSlowCount++;
       }
     }
@@ -265,6 +280,7 @@ describe('LevelGenerator', () => {
     expect(tallCount).toBeGreaterThan(0);
     expect(seesawCount).toBeGreaterThan(0);
     expect(stomperCount).toBeGreaterThan(0);
+    expect(soloMovingObsCount).toBeGreaterThan(0);
     expect(megaStarCount).toBeGreaterThan(0);
     expect(nonSplitSlowCount).toBeGreaterThan(0);
     expect(maxHpLen - minHpLen).toBeGreaterThanOrEqual(25);

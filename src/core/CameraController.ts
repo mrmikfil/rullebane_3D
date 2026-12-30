@@ -23,6 +23,7 @@ export interface CameraOrbitInput {
   isFalling?: boolean;
   nearDrop?: boolean;
   occluded?: boolean;
+  overheadBlocked?: boolean;
 }
 
 export class CameraController {
@@ -153,16 +154,17 @@ export class CameraController {
     const forwardX = -Math.sin(this.yaw);
     const forwardZ = -Math.cos(this.yaw);
 
-    // Dynamic pitch for steep ramps + smart overhead drop tilt + manual tilt
+    // Dynamic pitch for steep ramps + smart overhead drop tilt + low overhead ducking + manual tilt
     const slopeOffset = Math.max(-0.16, Math.min(0.22, -trackSlopeY * 0.48));
     const dropOverride = Boolean(orbit.isFalling || orbit.nearDrop || orbit.occluded);
-    const basePitch = dropOverride ? 0.94 : 0.45 + slopeOffset;
-    const targetPitch = Math.max(0.16, Math.min(1.18, basePitch + this.manualPitchOffset));
-    const pitchFollowRate = manualActive ? 12 : dropOverride ? 5.2 : 3.2;
+    const overheadDuck = !dropOverride && Boolean(orbit.overheadBlocked);
+    const basePitch = overheadDuck ? 0.13 : dropOverride ? 0.94 : 0.45 + slopeOffset;
+    const targetPitch = Math.max(0.1, Math.min(1.18, basePitch + this.manualPitchOffset));
+    const pitchFollowRate = manualActive ? 12 : dropOverride || overheadDuck ? 6.5 : 3.2;
     this.smoothPitch += (targetPitch - this.smoothPitch) * Math.min(1, dt * pitchFollowRate);
     this.currentPitch = this.smoothPitch;
 
-    const targetDist = dropOverride ? 8.8 : 10.8;
+    const targetDist = overheadDuck ? 7.6 : dropOverride ? 8.8 : 10.8;
     this.smoothDist += (targetDist - this.smoothDist) * Math.min(1, dt * 4.5);
 
     const desiredPos = new THREE.Vector3();
@@ -173,7 +175,7 @@ export class CameraController {
     const lookAheadFactor = Math.max(0, 1 - Math.abs(this.manualYawOffset) / 0.8);
     const lookTarget = new THREE.Vector3(
       ballPos.x + forwardX * 2.2 * lookAheadFactor,
-      ballPos.y + 0.78 + Math.max(-0.8, Math.min(0.8, trackSlopeY * 1.8)) * lookAheadFactor,
+      ballPos.y + (overheadDuck ? 1.1 : 0.78) + Math.max(-0.8, Math.min(0.8, trackSlopeY * 1.8)) * lookAheadFactor,
       ballPos.z + forwardZ * 2.2 * lookAheadFactor
     );
     this.smoothTarget.lerp(lookTarget, Math.min(1, dt * 8.5));

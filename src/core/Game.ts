@@ -86,8 +86,8 @@ export class Game {
       (/iPad|iPhone|iPod|Android/i.test(navigator.userAgent) ||
         (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.isMobileOrTablet, powerPreference: 'high-performance' });
-    const maxDpr = this.isMobileOrTablet ? 1.25 : 2;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    const maxDpr = 2;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -856,6 +856,7 @@ export class Game {
         this.lastCheckpointYaw = cp.yaw;
         (cp.ringMesh.material as THREE.MeshStandardMaterial).color.setHex(0x4ade80);
         (cp.ringMesh.material as THREE.MeshStandardMaterial).emissive.setHex(0x16a34a);
+        cp.beamFade = 0.35;
         (cp.beamMesh.material as THREE.MeshBasicMaterial).opacity = 0.35;
         this.sound.playCheckpoint();
         this.input.rumble(0.28, 120);
@@ -1046,6 +1047,40 @@ export class Game {
           this.camera.position.z,
           this.ball.collider
         );
+      // Detect overhead half-pipes / bridges between camera and ball so camera ducks to a flat chase angle!
+      let overheadBlocked = false;
+      const camRefX = bPos.x + Math.sin(this.cameraCtrl.yaw) * 8.5;
+      const camRefZ = bPos.z + Math.cos(this.cameraCtrl.yaw) * 8.5;
+      const midCamX = (bPos.x + camRefX) * 0.5;
+      const midCamZ = (bPos.z + camRefZ) * 0.5;
+      for (const seg of segs) {
+        if (Math.abs(seg.index - nearest.segIndex) < 2) continue;
+        const reach = seg.width * 0.6 + (seg.halfpipeRadius ?? 0) + 4.8;
+        const reachSq = reach * reach;
+        for (const pt of seg.samples) {
+          if (pt.y > bPos.y + 1.2 && pt.y < bPos.y + 14.5) {
+            const dBall = (pt.x - bPos.x) ** 2 + (pt.z - bPos.z) ** 2;
+            const dCam = (pt.x - camRefX) ** 2 + (pt.z - camRefZ) ** 2;
+            const dMid = (pt.x - midCamX) ** 2 + (pt.z - midCamZ) ** 2;
+            if (dBall < reachSq || dCam < reachSq || dMid < reachSq) {
+              overheadBlocked = true;
+              break;
+            }
+          }
+        }
+        if (overheadBlocked) break;
+      }
+      if (!overheadBlocked && this.ball.isGrounded) {
+        overheadBlocked = this.physics.raycastSegment(
+          bPos.x,
+          bPos.y + 0.4,
+          bPos.z,
+          this.camera.position.x,
+          this.camera.position.y,
+          this.camera.position.z,
+          this.ball.collider
+        );
+      }
       // Keep directional shadow frustum centered neatly around the rolling ball
       this.sunLight.position.set(bPos.x + 22, bPos.y + 38, bPos.z + 18);
       this.sunLight.target.position.copy(bPos);
@@ -1069,8 +1104,10 @@ export class Game {
           isFalling,
           nearDrop,
           occluded,
+          overheadBlocked,
         }
       );
+      this.currentLevel.updateGateFade(bPos, this.camera.position, dt);
 
       this.checkWorldInteractions(dt);
 
@@ -1081,13 +1118,13 @@ export class Game {
       }
       this.particles.update(dt);
 
-      // Adaptive resolution scaling for sustained low FPS (keeps iPad silky smooth!)
-      if (!this.perfScaledDown && this.fpsSmooth < 46) {
+      // Gentle adaptive resolution scaling only for sustained low FPS (keeps iPad Retina crisp!)
+      if (!this.perfScaledDown && this.fpsSmooth < 35) {
         this.lowFpsTimer += dt;
-        if (this.lowFpsTimer > 2.5) {
+        if (this.lowFpsTimer > 3.0) {
           this.perfScaledDown = true;
           this.renderer.shadowMap.enabled = false;
-          this.renderer.setPixelRatio(1.0);
+          this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
         }
       } else {
         this.lowFpsTimer = 0;

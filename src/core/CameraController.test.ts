@@ -123,4 +123,25 @@ describe('CameraController manual orbit & auto-recenter', () => {
     }
     expect(Math.abs(ctrl.yaw)).toBeLessThan(0.05);
   });
+
+  it('ducks smoothly to a flatter low chase angle when an overhead half-pipe/bridge blocks the view', () => {
+    const cam = new THREE.PerspectiveCamera(62, 16 / 9, 0.2, 400);
+    const ctrl = new CameraController();
+    const pos = new THREE.Vector3(0, 1, 0);
+    ctrl.reset(pos, 0);
+
+    for (let i = 0; i < 60; i++) {
+      ctrl.updatePlaying(cam, 1 / 60, pos, { x: 0, y: 0, z: -6 }, 0, 0, {
+        overheadBlocked: true,
+      });
+    }
+    expect(ctrl.currentPitch).toBeLessThan(0.25);
+
+    for (let i = 0; i < 120; i++) {
+      ctrl.updatePlaying(cam, 1 / 60, pos, { x: 0, y: 0, z: -6 }, 0, 0, {
+        overheadBlocked: false,
+      });
+    }
+    expect(ctrl.currentPitch).toBeGreaterThan(0.38);
+  });
 });

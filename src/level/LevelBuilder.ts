@@ -30,6 +30,9 @@ export interface ActiveCheckpoint {
   ringMesh: THREE.Mesh;
   apexMesh?: THREE.Mesh;
   beamMesh: THREE.Mesh;
+  gateMaterials: THREE.MeshStandardMaterial[];
+  gateFade: number;
+  beamFade: number;
 }
 
 export interface ActivePin {
@@ -490,6 +493,47 @@ export class BuiltLevel {
     }
   }
 
+  /** Smoothly fades checkpoint arches/pillars/beam to ghost opacity whenever they sit between the camera and ball. */
+  public updateGateFade(ballPos: Vec3, cameraPos: Vec3, dt: number): void {
+    const cbX = ballPos.x - cameraPos.x;
+    const cbY = ballPos.y - cameraPos.y;
+    const cbZ = ballPos.z - cameraPos.z;
+    const cbLenSq = cbX * cbX + cbY * cbY + cbZ * cbZ;
+    if (cbLenSq < 0.1) return;
+
+    for (const cp of this.checkpoints) {
+      const gcX = cp.position.x;
+      const gcY = cp.position.y + 1.8;
+      const gcZ = cp.position.z;
+      const cgX = gcX - cameraPos.x;
+      const cgY = gcY - cameraPos.y;
+      const cgZ = gcZ - cameraPos.z;
+      const t = (cgX * cbX + cgY * cbY + cgZ * cbZ) / cbLenSq;
+      const tc = Math.max(0, Math.min(1, t));
+      const pX = cameraPos.x + cbX * tc;
+      const pY = cameraPos.y + cbY * tc;
+      const pZ = cameraPos.z + cbZ * tc;
+      const perpDist = Math.hypot(gcX - pX, gcY - pY, gcZ - pZ);
+      const camDist = Math.hypot(cgX, cgY, cgZ);
+      const blocking = (t > -0.12 && t < 1.02 && perpDist < 5.2) || camDist < 6.5;
+
+      const targetFade = blocking ? 0.12 : 1.0;
+      cp.gateFade += (targetFade - cp.gateFade) * Math.min(1, dt * 10);
+      const faded = cp.gateFade < 0.98;
+      for (const mat of cp.gateMaterials) {
+        mat.transparent = faded;
+        mat.opacity = cp.gateFade;
+        mat.depthWrite = !faded;
+      }
+
+      if (cp.activated && cp.beamFade > 0) {
+        cp.beamFade = Math.max(0, cp.beamFade - dt * 0.22);
+        const bm = cp.beamMesh.material as THREE.MeshBasicMaterial;
+        bm.opacity = cp.beamFade * cp.gateFade;
+      }
+    }
+  }
+
   public dispose(): void {
     this.group.parent?.remove(this.group);
     for (const geo of this.ownedGeometries) geo.dispose();
@@ -612,6 +656,31 @@ function createIslandCapGeometry(): THREE.BufferGeometry {
   return new THREE.LatheGeometry(pts, 20);
 }
 
+function evalTaperWidth(
+  dist: number,
+  totalDist: number,
+  startWidth: number,
+  midWidth: number,
+  endWidth: number
+): number {
+  const hasEndTaper =
+    Math.abs(startWidth - midWidth) > 0.05 || Math.abs(endWidth - midWidth) > 0.05;
+  if (!hasEndTaper) return midWidth;
+  const taperLen = Math.min(totalDist * 0.42, 7.5);
+  if (dist < taperLen && Math.abs(startWidth - midWidth) > 0.05) {
+    const f = Math.min(1, Math.max(0, dist / taperLen));
+    const s = 0.5 - 0.5 * Math.cos(Math.PI * f);
+    return startWidth + (midWidth - startWidth) * s;
+  }
+  const distEnd = totalDist - dist;
+  if (distEnd < taperLen && Math.abs(endWidth - midWidth) > 0.05) {
+    const f = Math.min(1, Math.max(0, distEnd / taperLen));
+    const s = 0.5 - 0.5 * Math.cos(Math.PI * f);
+    return endWidth + (midWidth - endWidth) * s;
+  }
+  return midWidth;
+}
+
 /** Builds a watertight ribbon with smooth cosine width tapers, upsampled transitions, and mirror-symmetric 8-column triangulation so center/grid lines never kink! */
 function buildRibbonGeometry(
   samples: Vec3[],
@@ -638,7 +707,7 @@ function buildRibbonGeometry(
   const totalDist = rawDist[rawDist.length - 1] || 1;
   const hasEndTaper =
     !sampleWidths && (Math.abs(startWidth - midWidth) > 0.05 || Math.abs(endWidth - midWidth) > 0.05);
-  const taperLen = Math.min(totalDist * 0.36, 6.5);
+  const taperLen = Math.min(totalDist * 0.42, 7.5);
 
   const evalWidthAt = (dist: number, fracAlong: number, rawIdx?: number): number => {
     if (sampleWidths) {
@@ -649,19 +718,7 @@ function buildRibbonGeometry(
       const tf = fi - i0;
       return (sampleWidths[i0] ?? midWidth) + ((sampleWidths[i1] ?? midWidth) - (sampleWidths[i0] ?? midWidth)) * tf;
     }
-    if (!hasEndTaper) return midWidth;
-    if (dist < taperLen && Math.abs(startWidth - midWidth) > 0.05) {
-      const f = Math.min(1, Math.max(0, dist / taperLen));
-      const s = 0.5 - 0.5 * Math.cos(Math.PI * f);
-      return startWidth + (midWidth - startWidth) * s;
-    }
-    const distEnd = totalDist - dist;
-    if (distEnd < taperLen && Math.abs(endWidth - midWidth) > 0.05) {
-      const f = Math.min(1, Math.max(0, distEnd / taperLen));
-      const s = 0.5 - 0.5 * Math.cos(Math.PI * f);
-      return endWidth + (midWidth - endWidth) * s;
-    }
-    return midWidth;
+    return evalTaperWidth(dist, totalDist, startWidth, midWidth, endWidth);
   };
 
   // Upsample coarse spans where width tapers or turns change noticeably
@@ -1597,21 +1654,42 @@ export function buildLevel(
     }
   };
 
+  const canTaperSeg = (s: SegmentData | undefined): boolean => {
+    if (!s) return false;
+    return (
+      s.kind === 'straight' ||
+      s.kind === 'gauntlet' ||
+      s.kind === 'pinball_zone' ||
+      s.kind === 'bridge' ||
+      s.kind === 'ramp_up' ||
+      s.kind === 'ramp_down' ||
+      s.kind === 'steep_hill_up' ||
+      s.kind === 'steep_hill_down' ||
+      s.kind === 'curve' ||
+      s.kind === 's_curve' ||
+      s.kind === 'zigzag_chicane' ||
+      s.kind === 'turn_90' ||
+      s.kind === 'hairpin_180' ||
+      s.kind === 'curved_ramp_up' ||
+      s.kind === 'curved_ramp_down' ||
+      s.kind === 'wave_hills' ||
+      s.kind === 'narrow_beam' ||
+      s.kind === 'tilted_deck'
+    );
+  };
+
+  const getSeamWidth = (a: SegmentData | undefined, b: SegmentData | undefined, ownWidth: number): number => {
+    if (!a || !b) return ownWidth;
+    if (b.gapLength) return ownWidth;
+    if (canTaperSeg(a) && canTaperSeg(b)) return (a.width + b.width) * 0.5;
+    if (!canTaperSeg(a) && canTaperSeg(b)) return a.width;
+    if (canTaperSeg(a) && !canTaperSeg(b)) return b.width;
+    return ownWidth;
+  };
+
   for (const seg of definition.segments) {
-    if (
-      (seg.kind === 'curve' ||
-        seg.kind === 's_curve' ||
-        seg.kind === 'zigzag_chicane' ||
-        seg.kind === 'turn_90' ||
-        seg.kind === 'hairpin_180' ||
-        seg.kind === 'curved_ramp_up' ||
-        seg.kind === 'curved_ramp_down' ||
-        seg.kind === 'wave_hills' ||
-        seg.kind === 'narrow_beam' ||
-        seg.kind === 'tilted_deck') &&
-      seg.samples.length >= 2
-    ) {
-      // Single continuous watertight ribbon mesh with exact endpoint yaw lock, width blend & banking twist!
+    if (canTaperSeg(seg) && seg.samples.length >= 2) {
+      // Single continuous watertight ribbon mesh with EXACT flush seam widths, cosine tapers & banking twist!
       const yaws: number[] = [];
       for (let i = 0; i < seg.samples.length; i++) {
         if (i === 0) {
@@ -1629,8 +1707,8 @@ export function buildLevel(
       }
       const prevSeg = definition.segments[seg.index - 1];
       const nextSeg = definition.segments[seg.index + 1];
-      const startW = prevSeg ? prevSeg.width : seg.width;
-      const endW = nextSeg && !nextSeg.gapLength ? nextSeg.width : seg.width;
+      const startW = seg.gapLength ? seg.width : getSeamWidth(prevSeg, seg, seg.width);
+      const endW = getSeamWidth(seg, nextSeg, seg.width);
       const { topGeo, sideGeo } = buildRibbonGeometry(
         seg.samples,
         yaws,
@@ -1646,7 +1724,7 @@ export function buildLevel(
 
       const topMesh = new THREE.Mesh(
         topGeo,
-        seg.kind === 'narrow_beam' ? woodBridgeMat : trackTopMat
+        seg.kind === 'narrow_beam' || seg.kind === 'bridge' ? woodBridgeMat : trackTopMat
       );
       topMesh.receiveShadow = true;
       topMesh.castShadow = true;
@@ -1691,9 +1769,16 @@ export function buildLevel(
         }
       }
 
-      // Physics sub-box colliders seamlessly aligned under the ribbon (with exact roll & width!)
+      // Physics sub-box colliders seamlessly aligned under the ribbon (with exact roll & cosine-tapered width!)
       const friction =
         definition.difficulty === 'easy' && definition.theme === 'ice' ? 0.45 : theme.friction;
+      const cumDist: number[] = [0];
+      for (let i = 1; i < seg.samples.length; i++) {
+        const pa = seg.samples[i - 1];
+        const pb = seg.samples[i];
+        cumDist.push(cumDist[i - 1] + Math.hypot(pb.x - pa.x, pb.y - pa.y, pb.z - pa.z));
+      }
+      const segTotalDist = cumDist[cumDist.length - 1] || 1;
       for (let i = 0; i < seg.samples.length - 1; i++) {
         const a = seg.samples[i];
         const b = seg.samples[i + 1];
@@ -1707,9 +1792,10 @@ export function buildLevel(
         const midRoll = seg.sampleRolls
           ? (seg.sampleRolls[i] + seg.sampleRolls[i + 1]) * 0.5
           : 0;
+        const distMid = (cumDist[i] + cumDist[i + 1]) * 0.5;
         const midWidth = seg.sampleWidths
           ? (seg.sampleWidths[i] + seg.sampleWidths[i + 1]) * 0.5
-          : seg.width;
+          : evalTaperWidth(distMid, segTotalDist, startW, seg.width, endW);
         const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, subYaw, midRoll, 'YXZ'));
         const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
         const midX = (a.x + b.x) * 0.5;
@@ -2114,24 +2200,33 @@ export function buildLevel(
         definition.difficulty === 'hard' ? 'none' : 'both'
       );
 
-      // Vertical elevator guide rails cleanly outside both shaft edges
-      const railH = el.liftHeight + 4.4;
-      const railGeo = built.trackGeometry(new THREE.BoxGeometry(0.36, railH, 0.36));
+      // Vertical elevator guide rails anchored cleanly to foot brackets + overhead gantry beam!
+      const railTopY = seg.end.y + 4.4;
+      const railBotY = seg.start.y - 0.6;
+      const railH = railTopY - railBotY;
+      const railGeo = built.trackGeometry(new THREE.BoxGeometry(0.38, railH, 0.38));
       const railMat = built.trackMaterial(
-        new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.55, roughness: 0.38 })
+        new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.36 })
       );
+      const footGeo = built.trackGeometry(new THREE.BoxGeometry(0.75, 0.35, 0.75));
       for (const s of [-1, 1]) {
+        const rx = el.origin.x + r.x * s * (el.width * 0.5 + 0.55);
+        const rz = el.origin.z + r.z * s * (el.width * 0.5 + 0.55);
         const rail = new THREE.Mesh(railGeo, railMat);
-        rail.position.set(
-          el.origin.x + r.x * s * (el.width * 0.5 + 0.55),
-          seg.start.y + el.liftHeight * 0.5 + 1.0,
-          el.origin.z + r.z * s * (el.width * 0.5 + 0.55)
-        );
+        rail.position.set(rx, railBotY + railH * 0.5, rz);
         rail.rotation.y = el.yaw;
-        built.group.add(rail);
+        const foot = new THREE.Mesh(footGeo, railMat);
+        foot.position.set(rx, railBotY + 0.17, rz);
+        foot.rotation.y = el.yaw;
+        built.group.add(rail, foot);
       }
+      const gantryGeo = built.trackGeometry(new THREE.BoxGeometry(el.width + 1.48, 0.44, 0.52));
+      const gantry = new THREE.Mesh(gantryGeo, railMat);
+      gantry.position.set(el.origin.x, railTopY, el.origin.z);
+      gantry.rotation.y = el.yaw;
+      built.group.add(gantry);
 
-      // Glowing kinematic elevator platform with smooth 1.4s dwell at bottom & top!
+      // Glowing kinematic elevator platform bolted directly to sliding rail carriages on BOTH sides!
       const pGeo = built.trackGeometry(new THREE.BoxGeometry(el.width, seg.thickness, el.length));
       const pMesh = new THREE.Mesh(pGeo, platformMat);
       const trimGeo = built.trackGeometry(new THREE.BoxGeometry(el.width + 0.22, 0.2, el.length + 0.22));
@@ -2141,26 +2236,30 @@ export function buildLevel(
       const trim = new THREE.Mesh(trimGeo, trimMat);
       trim.position.y = seg.thickness * 0.38;
       pMesh.add(trim);
+
+      const armGeo = built.trackGeometry(new THREE.BoxGeometry(0.68, 0.42, 0.72));
+      const carriageGeo = built.trackGeometry(new THREE.BoxGeometry(0.66, 1.45, 0.84));
+      const stripGeo = built.trackGeometry(new THREE.BoxGeometry(0.7, 0.22, 0.88));
+      for (const s of [-1, 1]) {
+        const arm = new THREE.Mesh(armGeo, railMat);
+        arm.position.set(s * (el.width * 0.5 + 0.28), 0, 0);
+        const carriage = new THREE.Mesh(carriageGeo, railMat);
+        carriage.position.set(s * (el.width * 0.5 + 0.55), 0, 0);
+        const statusStrip = new THREE.Mesh(stripGeo, trimMat);
+        statusStrip.position.set(s * (el.width * 0.5 + 0.55), 0.38, 0);
+        pMesh.add(arm, carriage, statusStrip);
+      }
+
       const q = yawToQuat(el.yaw, 0);
       pMesh.quaternion.copy(q);
       pMesh.receiveShadow = true;
       pMesh.castShadow = true;
       built.group.add(pMesh);
 
+      // Continuous smooth sinusoidal movement — NO long waits at top or bottom!
       const getElevPos = (t: number) => {
-        const cycle = 8.4 / Math.max(0.4, el.speed / 0.55);
-        const u = (((t + el.phase) % cycle) + cycle) % cycle / cycle;
-        // 0..0.18 wait at bottom, 0.18..0.48 smooth up, 0.48..0.68 wait at top, 0.68..1.0 smooth down
-        let k = 0;
-        if (u < 0.18) k = 0;
-        else if (u < 0.48) {
-          const s = (u - 0.18) / 0.3;
-          k = s * s * (3 - 2 * s);
-        } else if (u < 0.68) k = 1;
-        else {
-          const s = (u - 0.68) / 0.32;
-          k = 1 - s * s * (3 - 2 * s);
-        }
+        const omega = el.speed * 1.45;
+        const k = 0.5 - 0.5 * Math.cos(t * omega + el.phase);
         return { x: el.origin.x, y: el.origin.y + k * el.liftHeight, z: el.origin.z };
       };
 
@@ -2525,6 +2624,9 @@ export function buildLevel(
       ringMesh,
       apexMesh,
       beamMesh,
+      gateMaterials: [pillarMat, mountMat, ringMat],
+      gateFade: 1,
+      beamFade: 0,
     });
   }
 
