@@ -1482,19 +1482,52 @@ export class TextureGenerator {
   }
 
   private createLavaLakeTexture(): THREE.CanvasTexture {
-    const [canvas, ctx] = makeCanvas(256, 256);
-    ctx.fillStyle = '#9a3412';
-    ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 28; i++) {
-      const cx = (i * 53) % 256;
-      const cy = (i * 97) % 256;
-      const r = 18 + (i % 5) * 9;
-      ctx.fillStyle = i % 3 === 0 ? '#fde047' : i % 2 === 0 ? '#f97316' : '#ea580c';
+    // Rich flowing molten magma river with dark cooled basalt crust islands!
+    const [canvas, ctx] = makeCanvas(512, 512);
+    ctx.fillStyle = '#3b0a04';
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Wide glowing orange/amber flowing magma rivers (soft gradients, no hard flat circles!)
+    for (let i = 0; i < 9; i++) {
+      const y = (i / 9) * 512;
+      ctx.strokeStyle = i % 2 === 0 ? '#ea580c' : '#f97316';
+      ctx.lineWidth = 42 + (i % 3) * 18;
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = 0.72;
       ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.moveTo(-20, y);
+      ctx.bezierCurveTo(140, y + (i % 2 === 0 ? 58 : -52), 360, y + (i % 2 === 0 ? -48 : 62), 532, y);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 14 + (i % 2) * 8;
+      ctx.globalAlpha = 0.85;
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 4.5;
+      ctx.globalAlpha = 0.9;
+      ctx.stroke();
+    }
+
+    // Soft dark cooled basalt crust islands floating atop the molten lava
+    ctx.globalAlpha = 1;
+    for (let i = 0; i < 18; i++) {
+      const cx = (i * 97 + 42) % 512;
+      const cy = (i * 71 + 28) % 512;
+      const rx = 28 + (i % 4) * 14;
+      const ry = 18 + (i % 3) * 10;
+      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, rx);
+      g.addColorStop(0, '#1c1917');
+      g.addColorStop(0.72, '#292524');
+      g.addColorStop(0.92, 'rgba(154,52,18,0.85)');
+      g.addColorStop(1, 'rgba(154,52,18,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, (i % 5) * 0.4, 0, Math.PI * 2);
       ctx.fill();
     }
-    return finalizeTexture(canvas, 12, 12, true);
+    return finalizeTexture(canvas, 10, 10, true);
   }
 
   private createWoodBridgeTexture(): THREE.CanvasTexture {

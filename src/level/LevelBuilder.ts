@@ -993,6 +993,8 @@ export function buildLevel(
         seg.kind === 'zigzag_chicane' ||
         seg.kind === 'turn_90' ||
         seg.kind === 'hairpin_180' ||
+        seg.kind === 'curved_ramp_up' ||
+        seg.kind === 'curved_ramp_down' ||
         seg.kind === 'wave_hills' ||
         seg.kind === 'narrow_beam' ||
         seg.kind === 'tilted_deck') &&
@@ -1041,10 +1043,11 @@ export function buildLevel(
       sideMesh.receiveShadow = true;
       built.group.add(topMesh, sideMesh);
 
-      // Bright yellow hazard chevron marker posts on the outer vertices of zigzag_chicane!
+      // Bright yellow hazard chevron marker posts BOLTED onto the outer rim of zigzag_chicane!
       if (seg.kind === 'zigzag_chicane' && seg.samples.length >= 10) {
-        const postGeo = built.trackGeometry(new THREE.CylinderGeometry(0.16, 0.2, 2.2, 8));
+        const postGeo = built.trackGeometry(new THREE.CylinderGeometry(0.15, 0.19, 2.35, 8));
         const postMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 }));
+        const footGeo = built.trackGeometry(new THREE.BoxGeometry(0.42, 0.14, 0.42));
         const capGeo = built.trackGeometry(new THREE.BoxGeometry(0.85, 0.85, 0.18));
         const capMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
         const kDir = seg.cornerDir ?? 1;
@@ -1059,15 +1062,17 @@ export function buildLevel(
           const rt = rightDir(tYaw);
           const sign = new THREE.Group();
           const pole = new THREE.Mesh(postGeo, postMat);
-          pole.position.y = 1.1;
+          pole.position.y = 0.92;
+          const foot = new THREE.Mesh(footGeo, postMat);
+          foot.position.y = 0.07;
           const board = new THREE.Mesh(capGeo, capMat);
-          board.position.y = 2.1;
+          board.position.y = 2.15;
           board.rotation.z = Math.PI / 4;
-          sign.add(pole, board);
+          sign.add(pole, foot, board);
           sign.position.set(
-            pt.x + rt.x * sideSign * (seg.width * 0.5 + 0.72),
+            pt.x + rt.x * sideSign * (seg.width * 0.5 - 0.22),
             pt.y,
-            pt.z + rt.z * sideSign * (seg.width * 0.5 + 0.72)
+            pt.z + rt.z * sideSign * (seg.width * 0.5 - 0.22)
           );
           sign.rotation.y = tYaw;
           built.group.add(sign);
@@ -1634,38 +1639,65 @@ export function buildLevel(
         seg.guardrails
       );
 
-      // High-visibility yellow/dark warning chevron signpost facing oncoming traffic!
+      // High-visibility yellow/dark warning chevron signpost BOLTED onto the far edge of the deck!
       const signGroup = new THREE.Group();
-      const postGeo = built.trackGeometry(new THREE.CylinderGeometry(0.14, 0.16, 2.8, 8));
+      const postGeo = built.trackGeometry(new THREE.CylinderGeometry(0.13, 0.16, 3.15, 8));
       const postMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 }));
+      const footGeo = built.trackGeometry(new THREE.BoxGeometry(0.46, 0.16, 0.46));
+      const lpX = Math.min(1.45, Math.max(0.85, w * 0.4));
       const lp = new THREE.Mesh(postGeo, postMat);
-      lp.position.set(-1.35, 1.4, 0);
+      lp.position.set(-lpX, 1.22, 0);
       const rp = new THREE.Mesh(postGeo, postMat);
-      rp.position.set(1.35, 1.4, 0);
-      const boardGeo = built.trackGeometry(new THREE.BoxGeometry(3.4, 1.3, 0.2));
+      rp.position.set(lpX, 1.22, 0);
+      const lf = new THREE.Mesh(footGeo, postMat);
+      lf.position.set(-lpX, 0.08, 0);
+      const rf = new THREE.Mesh(footGeo, postMat);
+      rf.position.set(lpX, 0.08, 0);
+      const boardGeo = built.trackGeometry(new THREE.BoxGeometry(lpX * 2 + 0.65, 1.3, 0.2));
       const boardMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
       const board = new THREE.Mesh(boardGeo, boardMat);
       board.position.set(0, 2.35, 0);
       const arrowMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0x0f172a }));
-      const barGeo = built.trackGeometry(new THREE.BoxGeometry(0.95, 0.26, 0.26));
+      const barGeo = built.trackGeometry(new THREE.BoxGeometry(0.62, 0.22, 0.1));
       const cDir = seg.cornerDir ?? 1;
-      for (const bx of [-0.8, 0.15, 1.0]) {
+      for (const bx of [-0.75, 0, 0.75]) {
         const top = new THREE.Mesh(barGeo, arrowMat);
-        top.position.set(bx, 2.55, 0);
+        top.position.set(bx, 2.52, 0.12);
         top.rotation.z = cDir * 0.65;
         const bot = new THREE.Mesh(barGeo, arrowMat);
-        bot.position.set(bx, 2.15, 0);
+        bot.position.set(bx, 2.18, 0.12);
         bot.rotation.z = -cDir * 0.65;
         signGroup.add(top, bot);
       }
-      signGroup.add(lp, rp, board);
+      signGroup.add(lp, rp, lf, rf, board);
       signGroup.position.set(
-        cornerCenter.x + fIn.x * (w * 0.5 + 0.85),
+        cornerCenter.x + fIn.x * (w * 0.5 - 0.18),
         cornerCenter.y,
-        cornerCenter.z + fIn.z * (w * 0.5 + 0.85)
+        cornerCenter.z + fIn.z * (w * 0.5 - 0.18)
       );
       signGroup.rotation.y = seg.startYaw;
       built.group.add(signGroup);
+    } else if (seg.kind === 'stepped_drops' && seg.terraces) {
+      // Descending staggered terrace decks with exact-width golden drop launch strips!
+      const lipMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+      for (const t of seg.terraces) {
+        addDeckSlab(
+          t.center.x,
+          t.center.y,
+          t.center.z,
+          t.width,
+          t.length,
+          seg.thickness,
+          t.yaw,
+          0,
+          definition.difficulty === 'hard' ? 'none' : 'both'
+        );
+        const lipGeo = built.trackGeometry(new THREE.BoxGeometry(t.width, 0.06, 0.5));
+        const lip = new THREE.Mesh(lipGeo, lipMat);
+        lip.position.set(t.lipPos.x, t.lipPos.y + 0.03, t.lipPos.z);
+        lip.rotation.y = t.yaw;
+        built.group.add(lip);
+      }
     } else if (seg.kind === 'bridge') {
       // Warm wooden plank bridge with suspension side rails
       addDeckSlab(

@@ -17,6 +17,8 @@ export interface CameraOrbitInput {
   mouseDeltaY?: number;
   manualActive?: boolean;
   hasMoveInput?: boolean;
+  moveX?: number;
+  moveY?: number;
   isBoosting?: boolean;
   isFalling?: boolean;
   nearDrop?: boolean;
@@ -28,6 +30,7 @@ export class CameraController {
   public manualYawOffset = 0;
   public manualPitchOffset = 0;
   public currentPitch = 0.46;
+  private baseYaw = 0;
   private manualIdleTimer = 0;
   private smoothPitch = 0.46;
   private smoothDist = 10.8;
@@ -38,6 +41,7 @@ export class CameraController {
 
   public reset(position: THREE.Vector3, trackYaw: number): void {
     this.yaw = trackYaw;
+    this.baseYaw = trackYaw;
     this.manualYawOffset = 0;
     this.manualPitchOffset = 0;
     this.manualIdleTimer = 0;
@@ -116,19 +120,38 @@ export class CameraController {
       }
     }
 
-    // Primarily follow track forward tangent so reversing never flips the camera unexpectedly
-    let targetYaw = trackYaw + this.manualYawOffset;
-    const forwardX = -Math.sin(trackYaw);
-    const forwardZ = -Math.cos(trackYaw);
-    const forwardSpeed = ballVel.x * forwardX + ballVel.z * forwardZ;
-    if (forwardSpeed > 2.5 && Math.abs(this.manualYawOffset) < 0.25) {
+    // Turn-driven camera: rotate smoothly when the ball actually TURNS or player steers into a corner —
+    // NOT prematurely from track sample position (keeps WASD/analog directions predictable!).
+    const hSpeed = Math.hypot(ballVel.x, ballVel.z);
+    const moveX = orbit.moveX ?? 0;
+
+    if (hSpeed > 1.8) {
       const velYaw = Math.atan2(-ballVel.x, -ballVel.z);
-      const diff = normalizeAngle(velYaw - trackYaw);
-      targetYaw += Math.max(-0.22, Math.min(0.22, diff * 0.35));
+      const velDiff = normalizeAngle(velYaw - this.baseYaw);
+      // Ignore straight reversals (~180°) so braking backward never whips the camera around!
+      if (Math.abs(velDiff) < 2.15) {
+        const velFollow = Math.min(4.6, 1.35 + hSpeed * 0.28);
+        this.baseYaw = lerpAngle(this.baseYaw, velYaw, Math.min(1, dt * velFollow));
+      }
     }
 
-    const yawFollowRate = manualActive ? 14 : 4.2;
+    // Gentle steering-into-turn assist when the player actively steers in the same direction as the corner
+    if (Math.abs(moveX) > 0.15 && hSpeed > 0.9) {
+      const trackDiff = normalizeAngle(trackYaw - this.baseYaw);
+      if (-moveX * trackDiff > 0 && Math.abs(trackDiff) > 0.12) {
+        this.baseYaw = lerpAngle(
+          this.baseYaw,
+          trackYaw,
+          Math.min(1, dt * 3.4 * Math.abs(moveX))
+        );
+      }
+    }
+
+    const targetYaw = this.baseYaw + this.manualYawOffset;
+    const yawFollowRate = manualActive ? 14 : 6.2;
     this.yaw = lerpAngle(this.yaw, targetYaw, Math.min(1, dt * yawFollowRate));
+    const forwardX = -Math.sin(this.yaw);
+    const forwardZ = -Math.cos(this.yaw);
 
     // Dynamic pitch for steep ramps + smart overhead drop tilt + manual tilt
     const slopeOffset = Math.max(-0.16, Math.min(0.22, -trackSlopeY * 0.48));

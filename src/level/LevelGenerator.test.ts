@@ -103,23 +103,33 @@ describe('LevelGenerator', () => {
     expect(d1.dailyDate).toBe('2026-12-30');
   });
 
-  it('includes smash_stack, bold 90/180 turns, sharp corners, zigzag chicanes, tall_spinner, seesaw_bridge, stomper, and mega stars', () => {
+  it('includes smash_stack, bold 90/180 turns, sharp corners, zigzag chicanes, curved ramps, stepped drops, tall_spinner, seesaw_bridge, stomper, and mega stars', () => {
     let smashCount = 0;
     let bigTurnCount = 0;
     let sharpCount = 0;
     let zigzagCount = 0;
+    let curvedUpCount = 0;
+    let curvedDownCount = 0;
+    let steppedCount = 0;
     let tallCount = 0;
     let seesawCount = 0;
     let stomperCount = 0;
     let megaStarCount = 0;
     let nonSplitSlowCount = 0;
+    const openers = new Set<string>();
     for (let lvl = 1; lvl <= 25; lvl++) {
       const def = generateLevel({ difficulty: 'medium', levelNumber: lvl, theme: 'ice' });
+      if (lvl <= 4) {
+        openers.add(def.segments.slice(1, 4).map((s) => s.kind).join(','));
+      }
       megaStarCount += def.stars.filter((s) => (s.value ?? 1) > 1).length;
       for (const seg of def.segments) {
         if (seg.kind === 'turn_90' || seg.kind === 'hairpin_180') bigTurnCount++;
         if (seg.kind === 'sharp_corner') sharpCount++;
         if (seg.kind === 'zigzag_chicane') zigzagCount++;
+        if (seg.kind === 'curved_ramp_up') curvedUpCount++;
+        if (seg.kind === 'curved_ramp_down') curvedDownCount++;
+        if (seg.kind === 'stepped_drops') steppedCount++;
         if (seg.kind === 'seesaw_bridge') seesawCount++;
         if (seg.obstacles.some((o) => o.kind === 'smash_stack')) smashCount++;
         if (seg.obstacles.some((o) => o.kind === 'tall_spinner')) tallCount++;
@@ -127,10 +137,14 @@ describe('LevelGenerator', () => {
         if (seg.kind !== 'split_path' && seg.obstacles.some((o) => o.kind === 'slow_zone')) nonSplitSlowCount++;
       }
     }
+    expect(openers.size).toBeGreaterThanOrEqual(3);
     expect(smashCount).toBeGreaterThan(0);
     expect(bigTurnCount).toBeGreaterThan(0);
     expect(sharpCount).toBeGreaterThan(0);
     expect(zigzagCount).toBeGreaterThan(0);
+    expect(curvedUpCount).toBeGreaterThan(0);
+    expect(curvedDownCount).toBeGreaterThan(0);
+    expect(steppedCount).toBeGreaterThan(0);
     expect(tallCount).toBeGreaterThan(0);
     expect(seesawCount).toBeGreaterThan(0);
     expect(stomperCount).toBeGreaterThan(0);

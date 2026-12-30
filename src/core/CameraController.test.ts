@@ -88,4 +88,39 @@ describe('CameraController manual orbit & auto-recenter', () => {
     }
     expect(ctrl.currentPitch).toBeLessThan(0.55);
   });
+
+  it('turns from ball velocity and steering rather than snapping prematurely to trackYaw, and ignores reverses', () => {
+    const cam = new THREE.PerspectiveCamera(62, 16 / 9, 0.2, 400);
+    const ctrl = new CameraController();
+    const pos = new THREE.Vector3(0, 1, 0);
+    ctrl.reset(pos, 0);
+
+    // Track bends 90° left ahead while ball is still rolling straight forward — camera stays straight!
+    for (let i = 0; i < 30; i++) {
+      ctrl.updatePlaying(cam, 1 / 60, pos, { x: 0, y: 0, z: -5 }, Math.PI / 2, 0, {
+        moveX: 0,
+        moveY: 1,
+      });
+    }
+    expect(Math.abs(ctrl.yaw)).toBeLessThan(0.05);
+
+    // Now the player steers left and ball turns left — camera rotates smoothly toward +PI/2!
+    for (let i = 0; i < 60; i++) {
+      ctrl.updatePlaying(cam, 1 / 60, pos, { x: -6, y: 0, z: 0 }, Math.PI / 2, 0, {
+        moveX: -1,
+        moveY: 0,
+      });
+    }
+    expect(ctrl.yaw).toBeGreaterThan(1.2);
+
+    // Reset and reverse straight backward — camera must NOT whip around 180°!
+    ctrl.reset(pos, 0);
+    for (let i = 0; i < 40; i++) {
+      ctrl.updatePlaying(cam, 1 / 60, pos, { x: 0, y: 0, z: 4 }, 0, 0, {
+        moveX: 0,
+        moveY: -1,
+      });
+    }
+    expect(Math.abs(ctrl.yaw)).toBeLessThan(0.05);
+  });
 });

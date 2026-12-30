@@ -1063,6 +1063,8 @@ export class Game {
           mouseDeltaY: snap.cameraMouseDeltaY,
           manualActive: snap.cameraManualActive,
           hasMoveInput: Math.hypot(snap.moveX, snap.moveY) > 0.1,
+          moveX: snap.moveX,
+          moveY: snap.moveY,
           isBoosting: this.ball.isBoosting(),
           isFalling,
           nearDrop,

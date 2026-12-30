@@ -61,9 +61,12 @@ export type SegmentKind =
   | 'zigzag_chicane'
   | 'ramp_up'
   | 'ramp_down'
+  | 'curved_ramp_up'
+  | 'curved_ramp_down'
   | 'steep_hill_up'
   | 'steep_hill_down'
   | 'drop_fall'
+  | 'stepped_drops'
   | 'trampoline_run'
   | 'crumble_bridge'
   | 'seesaw_bridge'
@@ -173,6 +176,8 @@ export interface SegmentData {
   sampleRolls?: number[];
   /** Direction of turn for sharp_corner / zigzag_chicane chevron signs (+1 left, -1 right) */
   cornerDir?: 1 | -1;
+  /** Exact terrace descriptors for stepped_drops segments */
+  terraces?: Array<{ center: Vec3; yaw: number; width: number; length: number; lipPos: Vec3 }>;
   obstacles: ObstacleData[];
   movingPlatform?: MovingPlatformData;
   /** Bounding circle radius around midpoint for fast overlap checks */
