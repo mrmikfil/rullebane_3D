@@ -36,8 +36,6 @@ describe('LevelGenerator', () => {
             expect(Number.isFinite(seg.start.x)).toBe(true);
             expect(Number.isFinite(seg.end.z)).toBe(true);
             expect(seg.thickness).toBeGreaterThanOrEqual(0.5);
-            // Cumulative yaw stays within bounds so track never loops back onto itself
-            expect(Math.abs(seg.endYaw)).toBeLessThanOrEqual((73 * Math.PI) / 180);
 
             if (seg.kind === 'gap' && seg.gapLength !== undefined) {
               expect(seg.gapLength).toBeLessThanOrEqual(maxJump * 0.7);
@@ -73,9 +71,23 @@ describe('LevelGenerator', () => {
             }
           }
 
-          // Track progresses monotonically toward -Z overall (no self-intersection)
-          for (let i = 1; i < def.segments.length; i++) {
-            expect(def.segments[i].end.z).toBeLessThan(def.segments[i - 1].end.z + 0.01);
+          // Real 3D non-self-intersection check (supports 90° and 180° hairpin turns!)
+          for (let i = 0; i < def.segments.length; i++) {
+            const a = def.segments[i];
+            for (let j = i + 2; j < def.segments.length; j++) {
+              const b = def.segments[j];
+              const minHoriz = (a.width + b.width) * 0.5 + 0.5;
+              const minHorizSq = minHoriz * minHoriz;
+              for (const pa of a.samples) {
+                for (const pb of b.samples) {
+                  if (Math.abs(pa.y - pb.y) < 3.0) {
+                    const dx = pa.x - pb.x;
+                    const dz = pa.z - pb.z;
+                    expect(dx * dx + dz * dz).toBeGreaterThanOrEqual(minHorizSq * 0.7);
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -90,14 +102,20 @@ describe('LevelGenerator', () => {
     expect(d1.dailyDate).toBe('2026-12-30');
   });
 
-  it('includes smash_stack obstacles across generated levels', () => {
-    let found = 0;
+  it('includes smash_stack, bold 90/180 turns, and tall_spinner obstacles', () => {
+    let smashCount = 0;
+    let bigTurnCount = 0;
+    let tallCount = 0;
     for (let lvl = 1; lvl <= 25; lvl++) {
-      const def = generateLevel({ difficulty: 'easy', levelNumber: lvl, theme: 'ice' });
+      const def = generateLevel({ difficulty: 'medium', levelNumber: lvl, theme: 'ice' });
       for (const seg of def.segments) {
-        if (seg.obstacles.some((o) => o.kind === 'smash_stack')) found++;
+        if (seg.kind === 'turn_90' || seg.kind === 'hairpin_180') bigTurnCount++;
+        if (seg.obstacles.some((o) => o.kind === 'smash_stack')) smashCount++;
+        if (seg.obstacles.some((o) => o.kind === 'tall_spinner')) tallCount++;
       }
     }
-    expect(found).toBeGreaterThan(0);
+    expect(smashCount).toBeGreaterThan(0);
+    expect(bigTurnCount).toBeGreaterThan(0);
+    expect(tallCount).toBeGreaterThan(0);
   });
 });

@@ -18,14 +18,19 @@ export interface CameraOrbitInput {
   manualActive?: boolean;
   hasMoveInput?: boolean;
   isBoosting?: boolean;
+  isFalling?: boolean;
+  nearDrop?: boolean;
+  occluded?: boolean;
 }
 
 export class CameraController {
   public yaw = 0;
   public manualYawOffset = 0;
   public manualPitchOffset = 0;
+  public currentPitch = 0.46;
   private manualIdleTimer = 0;
   private smoothPitch = 0.46;
+  private smoothDist = 10.8;
   private smoothTarget = new THREE.Vector3();
   private smoothPos = new THREE.Vector3(0, 6, 10);
   private shakeIntensity = 0;
@@ -37,8 +42,10 @@ export class CameraController {
     this.manualPitchOffset = 0;
     this.manualIdleTimer = 0;
     this.smoothPitch = 0.46;
+    this.currentPitch = 0.46;
+    this.smoothDist = 10.8;
     this.smoothTarget.copy(position).add(new THREE.Vector3(0, 1.0, 0));
-    this.computeDesiredPos(position, trackYaw, this.smoothPitch, this.smoothPos);
+    this.computeDesiredPos(position, trackYaw, this.smoothPitch, this.smoothDist, this.smoothPos);
   }
 
   public addShake(amount: number): void {
@@ -49,9 +56,9 @@ export class CameraController {
     ballPos: THREE.Vector3,
     yaw: number,
     pitch: number,
+    dist: number,
     out: THREE.Vector3
   ): void {
-    const dist = 10.8;
     const horiz = Math.cos(pitch) * dist;
     const vert = Math.sin(pitch) * dist + 1.4;
     out.set(
@@ -123,14 +130,20 @@ export class CameraController {
     const yawFollowRate = manualActive ? 14 : 4.2;
     this.yaw = lerpAngle(this.yaw, targetYaw, Math.min(1, dt * yawFollowRate));
 
-    // Dynamic pitch for steep ramps + manual tilt, strictly clamped to readable range
+    // Dynamic pitch for steep ramps + smart overhead drop tilt + manual tilt
     const slopeOffset = Math.max(-0.16, Math.min(0.22, -trackSlopeY * 0.48));
-    const targetPitch = Math.max(0.16, Math.min(1.12, 0.45 + slopeOffset + this.manualPitchOffset));
-    const pitchFollowRate = manualActive ? 12 : 3.2;
+    const dropOverride = Boolean(orbit.isFalling || orbit.nearDrop || orbit.occluded);
+    const basePitch = dropOverride ? 0.94 : 0.45 + slopeOffset;
+    const targetPitch = Math.max(0.16, Math.min(1.18, basePitch + this.manualPitchOffset));
+    const pitchFollowRate = manualActive ? 12 : dropOverride ? 5.2 : 3.2;
     this.smoothPitch += (targetPitch - this.smoothPitch) * Math.min(1, dt * pitchFollowRate);
+    this.currentPitch = this.smoothPitch;
+
+    const targetDist = dropOverride ? 8.8 : 10.8;
+    this.smoothDist += (targetDist - this.smoothDist) * Math.min(1, dt * 4.5);
 
     const desiredPos = new THREE.Vector3();
-    this.computeDesiredPos(ballPos, this.yaw, this.smoothPitch, desiredPos);
+    this.computeDesiredPos(ballPos, this.yaw, this.smoothPitch, this.smoothDist, desiredPos);
     this.smoothPos.lerp(desiredPos, Math.min(1, dt * (manualActive ? 14 : 6.8)));
 
     // Keep look target centered tightly on the ball when orbiting far around

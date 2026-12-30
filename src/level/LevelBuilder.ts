@@ -170,7 +170,9 @@ export class BuiltLevel {
     yaw: number;
     slopeY: number;
     progress: number;
+    segIndex: number;
   }> = [];
+  private lastSampleIdx = -1;
 
   constructor(definition: LevelDefinition, textures: TextureGenerator) {
     this.definition = definition;
@@ -207,31 +209,62 @@ export class BuiltLevel {
           yaw,
           slopeY,
           progress,
+          segIndex: si,
         });
       }
     }
   }
 
-  public sampleNearest(x: number, _y: number, z: number): TrackSampleInfo {
-    let bestIdx = 0;
-    let bestDistSq = Infinity;
+  public resetSampleTracking(): void {
+    this.lastSampleIdx = -1;
+  }
+
+  public sampleNearest(x: number, y: number, z: number): TrackSampleInfo & { segIndex: number } {
     const list = this.trackSamplesFlat;
-    for (let i = 0; i < list.length; i++) {
-      const p = list[i].pos;
-      const dx = p.x - x;
-      const dz = p.z - z;
-      const dSq = dx * dx + dz * dz;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        bestIdx = i;
+    let bestIdx = 0;
+    let bestScore = Infinity;
+
+    // Prefer a generous window around lastSampleIdx so 180° hairpin U-turns never jump branches!
+    if (this.lastSampleIdx >= 0 && this.lastSampleIdx < list.length) {
+      const start = Math.max(0, this.lastSampleIdx - 24);
+      const end = Math.min(list.length - 1, this.lastSampleIdx + 28);
+      for (let i = start; i <= end; i++) {
+        const p = list[i].pos;
+        const dx = p.x - x;
+        const dy = p.y - y;
+        const dz = p.z - z;
+        const score = dx * dx + dz * dz + dy * dy * 4;
+        if (score < bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
       }
     }
+
+    // Fallback to global 3D search if far away (e.g., initial spawn or respawn)
+    if (bestScore > 260) {
+      bestScore = Infinity;
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i].pos;
+        const dx = p.x - x;
+        const dy = p.y - y;
+        const dz = p.z - z;
+        const score = dx * dx + dz * dz + dy * dy * 4;
+        if (score < bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+    }
+
+    this.lastSampleIdx = bestIdx;
     const s = list[bestIdx];
     return {
       progress: s.progress,
       nearestY: s.pos.y,
       nearestYaw: s.yaw,
       slopeY: s.slopeY,
+      segIndex: s.segIndex,
     };
   }
 
@@ -881,6 +914,8 @@ export function buildLevel(
     if (
       (seg.kind === 'curve' ||
         seg.kind === 's_curve' ||
+        seg.kind === 'turn_90' ||
+        seg.kind === 'hairpin_180' ||
         seg.kind === 'wave_hills' ||
         seg.kind === 'narrow_beam' ||
         seg.kind === 'tilted_deck') &&
@@ -1070,13 +1105,15 @@ export function buildLevel(
       const landCenterDist = gapLen + seg.length * 0.5;
       const dropY = seg.end.y;
 
-      // Painted golden launch warning lip at the top edge
-      const lipGeo = built.trackGeometry(new THREE.BoxGeometry(seg.width, 0.24, 0.7));
+      // Sleek flush painted golden launch strip matching EXACT upper deck width!
+      const prevSeg = definition.segments[seg.index - 1];
+      const lipWidth = prevSeg ? prevSeg.width : seg.width;
+      const lipGeo = built.trackGeometry(new THREE.BoxGeometry(lipWidth, 0.06, 0.55));
       const lipMat = built.trackMaterial(
         new THREE.MeshBasicMaterial({ color: 0xfacc15 })
       );
       const lip = new THREE.Mesh(lipGeo, lipMat);
-      lip.position.set(seg.start.x - f.x * 0.35, seg.start.y + 0.04, seg.start.z - f.z * 0.35);
+      lip.position.set(seg.start.x - f.x * 0.28, seg.start.y + 0.03, seg.start.z - f.z * 0.28);
       lip.rotation.y = seg.startYaw;
       built.group.add(lip);
 
@@ -1745,6 +1782,65 @@ function buildObstacle(
       mesh: g,
       popScale: 1,
     });
+  } else if (obs.kind === 'tall_spinner') {
+    // Tall unjumpable revolving double-blade hazard wall (2.8 units high — time your roll around it!)
+    const beamLen = obs.width;
+    const beamH = 2.8;
+    const bladeGeo = built.trackGeometry(new THREE.BoxGeometry(beamLen, beamH, 0.72));
+    const bladeMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0xf97316,
+        emissive: 0x9a3412,
+        emissiveIntensity: 0.32,
+        roughness: 0.3,
+        metalness: 0.2,
+      })
+    );
+    const mesh = new THREE.Mesh(bladeGeo, bladeMat);
+    mesh.position.set(obs.position.x, obs.position.y, obs.position.z);
+    mesh.castShadow = true;
+
+    // Bright yellow top/bottom hazard warning caps so players immediately see it's too tall to jump!
+    const capGeo = built.trackGeometry(new THREE.BoxGeometry(beamLen + 0.06, 0.28, 0.76));
+    const capMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
+    const topCap = new THREE.Mesh(capGeo, capMat);
+    topCap.position.y = beamH * 0.5 - 0.14;
+    const midStripe = new THREE.Mesh(capGeo, capMat);
+    midStripe.position.y = 0;
+    mesh.add(topCap, midStripe);
+    built.group.add(mesh);
+
+    const hubGeo = built.trackGeometry(new THREE.CylinderGeometry(0.55, 0.68, beamH + 0.4, 14));
+    const hubMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.5, roughness: 0.35 }));
+    const hub = new THREE.Mesh(hubGeo, hubMat);
+    hub.position.set(obs.position.x, obs.position.y, obs.position.z);
+    built.group.add(hub);
+
+    const getState = (t: number) => {
+      const ang = t * obs.speed + obs.phase;
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ang);
+      return { x: obs.position.x, y: obs.position.y, z: obs.position.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w };
+    };
+
+    physics.addKinematicBox(
+      obs.position.x,
+      obs.position.y,
+      obs.position.z,
+      beamLen * 0.5,
+      beamH * 0.5,
+      0.36,
+      0.2,
+      0.45,
+      undefined,
+      getState
+    );
+    built.kinematicVisuals.push({
+      mesh,
+      update: (t: number) => {
+        const st = getState(t);
+        mesh.quaternion.set(st.qx!, st.qy!, st.qz!, st.qw!);
+      },
+    });
   } else if (obs.kind === 'sweeper') {
     const beamLen = obs.width;
     const geo = built.trackGeometry(new THREE.BoxGeometry(beamLen, 0.65, 0.65));
@@ -2331,9 +2427,20 @@ function createTurret(built: BuiltLevel): THREE.Group {
 function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void {
   const theme = getThemeConfig(built.definition.theme);
   const segs = built.definition.segments;
-  const midSeg = segs[Math.floor(segs.length * 0.5)] ?? segs[0];
-  const centerX = midSeg.mid.x;
-  const centerZ = midSeg.mid.z;
+  // Compute TRUE 2D bounding box across all winding segments (handles 90° & 180° turns cleanly!)
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const s of segs) {
+    for (const pt of s.samples) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.z < minZ) minZ = pt.z;
+      if (pt.z > maxZ) maxZ = pt.z;
+    }
+  }
+  const centerX = (minX + maxX) * 0.5;
+  const centerZ = (minZ + maxZ) * 0.5;
+  const maxHalfExtent = Math.max(60, (maxX - minX) * 0.5, (maxZ - minZ) * 0.5);
+  const horizonDist = maxHalfExtent + 95;
 
   // === 1. LIVING 360° HORIZON BACKGROUND ===
   if (built.definition.theme === 'grass' || built.definition.theme === 'waterpark' || built.definition.theme === 'ice') {
@@ -2363,7 +2470,7 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void 
 
     for (let i = 0; i < ringCount; i++) {
       const a = (i / ringCount) * Math.PI * 2;
-      const dist = 165 + (i % 3) * 18;
+      const dist = horizonDist + (i % 3) * 18;
       const hScale = 0.72 + ((i * 7) % 5) * 0.16;
       const sx = 1.1 + (i % 2) * 0.35;
       const mx = centerX + Math.cos(a) * dist;

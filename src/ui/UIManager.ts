@@ -326,6 +326,7 @@ export class UIManager {
             <div class="profile-name">Ny spiller</div>
           </button>
         </div>
+        <div style="position:fixed; bottom:10px; right:14px; font-size:0.78rem; font-weight:800; opacity:0.65; pointer-events:none;">v8</div>
       </div>
     `;
 
@@ -1092,7 +1093,7 @@ export class UIManager {
               Debug Mode (FPS, seed, Spring bane over, +100 stjerner)
             </label>
             <p style="font-size:0.86rem; color:#475569; margin:8px 0 0;">
-              iPad offline: Åbn spillet over <strong>HTTPS</strong> i Safari → tryk <em>Del</em> → <em>Føj til hjemmeskærm</em>. Derefter virker spillet 100% offline.
+              <strong>Version v8</strong> • iPad offline: Åbn spillet over <strong>HTTPS</strong> i Safari → tryk <em>Del</em> → <em>Føj til hjemmeskærm</em>. Derefter virker spillet 100% offline.
             </p>
           </div>
         </div>

@@ -286,6 +286,28 @@ export class PhysicsWorld {
     };
   }
 
+  public raycastSegment(
+    ox: number,
+    oy: number,
+    oz: number,
+    tx: number,
+    ty: number,
+    tz: number,
+    excludeCollider?: RAPIER.Collider
+  ): boolean {
+    const dx = tx - ox;
+    const dy = ty - oy;
+    const dz = tz - oz;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.2) return false;
+    const ray = new RAPIER.Ray(
+      { x: ox, y: oy, z: oz },
+      { x: dx / len, y: dy / len, z: dz / len }
+    );
+    const hit = this.world.castRay(ray, len, true, undefined, undefined, excludeCollider);
+    return hit !== null && hit.timeOfImpact < len - 0.3;
+  }
+
   public dispose(): void {
     this.kinematics.length = 0;
     this.pins.length = 0;

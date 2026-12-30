@@ -66,4 +66,26 @@ describe('CameraController manual orbit & auto-recenter', () => {
     }
     expect(Math.abs(ctrl.manualYawOffset)).toBeLessThan(initial * 0.15);
   });
+
+  it('tilts smoothly overhead during drops/occlusions so the ball stays visible', () => {
+    const cam = new THREE.PerspectiveCamera(62, 16 / 9, 0.2, 400);
+    const ctrl = new CameraController();
+    const pos = new THREE.Vector3(0, 1, 0);
+    ctrl.reset(pos, 0);
+
+    for (let i = 0; i < 40; i++) {
+      ctrl.updatePlaying(cam, 1 / 60, pos, { x: 0, y: -6, z: -4 }, 0, 0, {
+        isFalling: true,
+      });
+    }
+    expect(ctrl.currentPitch).toBeGreaterThan(0.8);
+
+    // After landing, pitch settles back smoothly toward normal view
+    for (let i = 0; i < 90; i++) {
+      ctrl.updatePlaying(cam, 1 / 60, pos, { x: 0, y: 0, z: -4 }, 0, 0, {
+        isFalling: false,
+      });
+    }
+    expect(ctrl.currentPitch).toBeLessThan(0.55);
+  });
 });

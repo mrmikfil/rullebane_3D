@@ -12,8 +12,65 @@ import type {
 import { SeededRandom } from './SeededRandom';
 import { ALL_THEMES, getThemeConfig } from './ThemeConfig';
 
-const MAX_CUMULATIVE_YAW = (72 * Math.PI) / 180; // Keeps tracks flowing forward, never self-intersecting
 const BASE_THICKNESS = 1.0; // >= 0.5 minimum collider thickness to prevent tunneling
+
+function hasSpatialOverlap(
+  candidateSamples: Vec3[],
+  candidateWidth: number,
+  existingSegments: SegmentData[],
+  ignoreTailCount = 2
+): boolean {
+  const limit = existingSegments.length - ignoreTailCount;
+  if (limit <= 0) return false;
+  for (let i = 0; i < limit; i++) {
+    const other = existingSegments[i];
+    const minHoriz = (candidateWidth + other.width) * 0.5 + 3.4;
+    const minHorizSq = minHoriz * minHoriz;
+    for (const ca of candidateSamples) {
+      for (const ob of other.samples) {
+        if (Math.abs(ca.y - ob.y) < 6.5) {
+          const dx = ca.x - ob.x;
+          const dz = ca.z - ob.z;
+          if (dx * dx + dz * dz < minHorizSq) {
+            return true;
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function buildArcSamples(
+  start: Vec3,
+  startYaw: number,
+  yawDelta: number,
+  length: number,
+  steps: number,
+  elevationDelta = 0
+): { samples: Vec3[]; end: Vec3; endYaw: number } {
+  const samples: Vec3[] = [{ ...start }];
+  const stepLen = length / steps;
+  let px = start.x;
+  let pz = start.z;
+  for (let i = 1; i <= steps; i++) {
+    const tMid = (i - 0.5) / steps;
+    const stepYaw = startYaw + yawDelta * tMid;
+    const f = forwardDir(stepYaw);
+    px += f.x * stepLen;
+    pz += f.z * stepLen;
+    samples.push({
+      x: px,
+      y: start.y + elevationDelta * (i / steps),
+      z: pz,
+    });
+  }
+  return {
+    samples,
+    end: samples[samples.length - 1],
+    endYaw: startYaw + yawDelta,
+  };
+}
 
 function forwardDir(yaw: number): { x: number; z: number } {
   return { x: -Math.sin(yaw), z: -Math.cos(yaw) };
@@ -142,28 +199,16 @@ export function generateLevel(options: {
   ): SegmentData => {
     const start = { ...cursor };
     const startYaw = yaw;
-    const endYaw = Math.max(-MAX_CUMULATIVE_YAW, Math.min(MAX_CUMULATIVE_YAW, startYaw + yawDelta));
+    const endYaw = startYaw + yawDelta;
 
     const samples: Vec3[] = [];
     let end: Vec3;
-    const steps = kind === 'curve' ? 8 : 4;
+    const steps = kind === 'curve' ? 10 : kind === 'turn_90' ? 14 : kind === 'hairpin_180' ? 20 : 4;
 
-    if (kind === 'curve') {
-      let px = start.x;
-      let py = start.y;
-      let pz = start.z;
-      const stepLen = length / steps;
-      samples.push({ x: px, y: py, z: pz });
-      for (let i = 1; i <= steps; i++) {
-        const t = i / steps;
-        const stepYaw = startYaw + (endYaw - startYaw) * ((i - 0.5) / steps);
-        const f = forwardDir(stepYaw);
-        px += f.x * stepLen;
-        pz += f.z * stepLen;
-        py = start.y + elevationDelta * t;
-        samples.push({ x: px, y: py, z: pz });
-      }
-      end = { x: px, y: py, z: pz };
+    if (kind === 'curve' || kind === 'turn_90' || kind === 'hairpin_180') {
+      const arc = buildArcSamples(start, startYaw, yawDelta, length, steps, elevationDelta);
+      samples.push(...arc.samples);
+      end = arc.end;
     } else {
       const f = forwardDir(startYaw);
       const totalDist = length + gapLength;
@@ -229,6 +274,7 @@ export function generateLevel(options: {
       ? [
           'curve',
           's_curve',
+          'turn_90',
           'steep_hill_up',
           'steep_hill_down',
           'drop_fall',
@@ -249,10 +295,13 @@ export function generateLevel(options: {
         ? [
             'curve',
             's_curve',
+            'turn_90',
+            'hairpin_180',
             'steep_hill_up',
             'steep_hill_down',
             'drop_fall',
             'trampoline_run',
+            'crumble_bridge',
             'gauntlet',
             'narrow_beam',
             'tilted_deck',
@@ -268,10 +317,13 @@ export function generateLevel(options: {
         : [
             'curve',
             's_curve',
+            'turn_90',
+            'hairpin_180',
             'steep_hill_up',
             'steep_hill_down',
             'drop_fall',
             'trampoline_run',
+            'crumble_bridge',
             'gauntlet',
             'narrow_beam',
             'tilted_deck',
@@ -294,7 +346,7 @@ export function generateLevel(options: {
   let prevPrevKind: SegmentKind = 'start';
   let placedPowerups = 0;
   const targetPowerups = difficulty === 'easy' ? 2 : difficulty === 'medium' ? 2 : 1;
-  let hasCurve = false;
+  let hasBigTurn = false;
   let hasElevation = false;
   let hasGauntlet = false;
   let hasNarrow = false;
@@ -328,9 +380,9 @@ export function generateLevel(options: {
       kind = rng.pick(pool);
     }
 
-    // Guarantee every level gets curves, steep elevation/drops & moving obstacles,
+    // Guarantee every level gets bold 90°/180° turns, steep elevation/drops & moving obstacles,
     // and every Medium/Hard level gets narrow choke-points & sideways tilted tracks!
-    if (s === segmentCount - 2 && !hasCurve) kind = 's_curve';
+    if (s === segmentCount - 2 && !hasBigTurn) kind = difficulty === 'easy' ? 'turn_90' : rng.chance(0.5) ? 'turn_90' : 'hairpin_180';
     if (s === segmentCount - 3 && !hasElevation) kind = 'steep_hill_down';
     if (s === Math.floor(segmentCount * 0.5) && !hasGauntlet) kind = 'gauntlet';
     if (difficulty !== 'easy' && s === 2 && !hasNarrow) kind = 'narrow_beam';
@@ -358,7 +410,9 @@ export function generateLevel(options: {
       kind = 'straight';
     }
 
-    if (kind === 'curve' || kind === 's_curve') hasCurve = true;
+    if (kind === 'turn_90' || kind === 'hairpin_180') {
+      hasBigTurn = true;
+    }
     if (kind === 'steep_hill_up' || kind === 'steep_hill_down' || kind === 'drop_fall' || kind === 'ramp_up' || kind === 'ramp_down') {
       hasElevation = true;
     }
@@ -369,35 +423,68 @@ export function generateLevel(options: {
     const fBefore = forwardDir(yaw);
     const rBefore = rightDir(yaw);
 
-    if (kind === 'curve') {
-      const turnDir =
-        yaw > MAX_CUMULATIVE_YAW * 0.55
-          ? -1
-          : yaw < -MAX_CUMULATIVE_YAW * 0.55
-            ? 1
-            : rng.chance(0.5)
-              ? 1
-              : -1;
-      const turnMag = rng.range(0.42, 0.68);
-      const seg = buildSegmentBase('curve', rng.range(18, 24), baseWidth + 1.0, 0, turnDir * turnMag);
-      // Place curved row of stars guiding along centerline
-      const starCount = rng.int(2, 3);
-      for (let i = 1; i <= starCount; i++) {
-        const idx = Math.min(
-          seg.samples.length - 1,
-          Math.round((i / (starCount + 1)) * (seg.samples.length - 1))
-        );
-        const pt = seg.samples[idx];
-        addStar({ x: pt.x, y: pt.y + 1.15, z: pt.z });
+    // Check non-adjacent 3D clearance for straight-ish fallbacks & bold turns!
+    const pickSafeTurnDelta = (turnMag: number, len: number, width: number, steps: number): number | null => {
+      const preferred = rng.chance(0.5) ? 1 : -1;
+      for (const dir of [preferred, -preferred]) {
+        const delta = dir * turnMag;
+        const test = buildArcSamples(cursor, yaw, delta, len, steps, 0);
+        if (!hasSpatialOverlap(test.samples, width, segments)) {
+          return delta;
+        }
       }
-    } else if (kind === 's_curve') {
+      return null;
+    };
+
+    if (kind === 'turn_90' || kind === 'hairpin_180') {
+      const is180 = kind === 'hairpin_180';
+      const len = is180 ? rng.range(36, 42) : rng.range(22, 26);
+      const width = baseWidth + (is180 ? 1.2 : 0.8);
+      const safeDelta = pickSafeTurnDelta(is180 ? Math.PI : Math.PI / 2, len, width, is180 ? 20 : 14);
+      if (safeDelta === null) {
+        kind = 'straight';
+      } else {
+        const seg = buildSegmentBase(kind, len, width, 0, safeDelta);
+        const starPositions = is180 ? [5, 10, 15] : [4, 7, 10];
+        for (const idx of starPositions) {
+          const pt = seg.samples[Math.min(seg.samples.length - 1, idx)];
+          addStar({ x: pt.x, y: pt.y + 1.2, z: pt.z });
+        }
+        prevPrevKind = prevKind;
+        prevKind = kind;
+        continue;
+      }
+    }
+
+    if (kind === 'curve') {
+      const safeDelta = pickSafeTurnDelta(rng.range(0.45, 0.78), 20, baseWidth + 1.0, 10);
+      if (safeDelta === null) {
+        kind = 'straight';
+      } else {
+        const seg = buildSegmentBase('curve', 20, baseWidth + 1.0, 0, safeDelta);
+        const starCount = rng.int(2, 3);
+        for (let i = 1; i <= starCount; i++) {
+          const idx = Math.min(
+            seg.samples.length - 1,
+            Math.round((i / (starCount + 1)) * (seg.samples.length - 1))
+          );
+          const pt = seg.samples[idx];
+          addStar({ x: pt.x, y: pt.y + 1.15, z: pt.z });
+        }
+        prevPrevKind = prevKind;
+        prevKind = kind;
+        continue;
+      }
+    }
+
+    if (kind === 's_curve') {
       // C1-smooth double-bend ribbon (starts & ends flush with startYaw!)
       const len = rng.range(26, 32);
       const steps = 18;
       const startYaw = yaw;
       const seg = buildSegmentBase('s_curve', len, baseWidth + 0.4, 0, 0);
-      const firstDir = yaw > 0.2 ? -1 : yaw < -0.2 ? 1 : rng.chance(0.5) ? 1 : -1;
-      const swingAmp = rng.range(0.42, 0.62) * firstDir;
+      const firstDir = rng.chance(0.5) ? 1 : -1;
+      const swingAmp = rng.range(0.46, 0.68) * firstDir;
       const stepLen = len / steps;
       const sSamples: Vec3[] = [{ ...seg.start }];
       let px = seg.start.x;
@@ -405,10 +492,7 @@ export function generateLevel(options: {
       for (let i = 1; i <= steps; i++) {
         const tMid = (i - 0.5) / steps;
         const envelope = Math.sin(tMid * Math.PI);
-        const localYaw = Math.max(
-          -MAX_CUMULATIVE_YAW,
-          Math.min(MAX_CUMULATIVE_YAW, startYaw + envelope * Math.sin(tMid * Math.PI * 2) * 1.35 * swingAmp)
-        );
+        const localYaw = startYaw + envelope * Math.sin(tMid * Math.PI * 2) * 1.35 * swingAmp;
         const f = forwardDir(localYaw);
         px += f.x * stepLen;
         pz += f.z * stepLen;
@@ -632,7 +716,8 @@ export function generateLevel(options: {
       const width = difficulty === 'easy' ? Math.max(baseWidth, 9.2) : baseWidth + 1.2;
       const seg = buildSegmentBase('gauntlet', len, width, 0, 0);
       const speedMul = difficulty === 'easy' ? 0.62 : difficulty === 'medium' ? 1.05 : 1.48;
-      const obsKinds: Array<'pendulum' | 'sliding_gate' | 'pusher_wall' | 'sweeper' | 'wind_fan'> = [
+      const obsKinds: Array<'pendulum' | 'sliding_gate' | 'pusher_wall' | 'sweeper' | 'tall_spinner' | 'wind_fan'> = [
+        'tall_spinner',
         'pendulum',
         'sliding_gate',
         'wind_fan',
@@ -641,7 +726,7 @@ export function generateLevel(options: {
       ];
       for (let oi = 0; oi < 3; oi++) {
         const d = len * (0.22 + oi * 0.28);
-        const okind = obsKinds[(s + oi) % obsKinds.length];
+        const okind = oi === 0 && difficulty !== 'easy' ? 'tall_spinner' : obsKinds[(s + oi) % obsKinds.length];
         seg.obstacles.push({
           id: `obs_${obsIdCounter++}`,
           kind: okind,
@@ -650,17 +735,19 @@ export function generateLevel(options: {
             y:
               okind === 'sweeper'
                 ? seg.start.y + 0.6
-                : okind === 'pusher_wall' || okind === 'sliding_gate'
-                  ? seg.start.y + 0.95
-                  : seg.start.y,
+                : okind === 'tall_spinner'
+                  ? seg.start.y + 1.4
+                  : okind === 'pusher_wall' || okind === 'sliding_gate'
+                    ? seg.start.y + 0.95
+                    : seg.start.y,
             z: seg.start.z + fBefore.z * d,
           },
           yaw: seg.startYaw,
           width:
             okind === 'pusher_wall'
               ? seg.width * 0.42
-              : okind === 'sweeper'
-                ? seg.width * 0.84
+              : okind === 'sweeper' || okind === 'tall_spinner'
+                ? seg.width * 0.88
                 : seg.width,
           speed:
             okind === 'wind_fan'
@@ -669,7 +756,7 @@ export function generateLevel(options: {
                 : difficulty === 'medium'
                   ? 12.0
                   : 18.5
-              : (okind === 'sweeper' ? 1.15 : 1.25) * speedMul,
+              : (okind === 'sweeper' || okind === 'tall_spinner' ? 1.0 : 1.25) * speedMul,
           phase: okind === 'wind_fan' ? (oi % 2 === 0 ? 1 : -1) : oi * 1.45,
           range: seg.width * 0.34,
         });

@@ -472,6 +472,7 @@ export class Game {
     this.resetCooldown = 0.5;
     this.pendingJump = false;
     this.currentLevel.resetAllCrumbleTiles();
+    this.currentLevel.resetSampleTracking();
     this.ball.respawnAt(this.lastCheckpointPos);
     this.cameraCtrl.reset(this.ball.getPosition(), this.lastCheckpointYaw);
     this.sound.playClick();
@@ -486,6 +487,7 @@ export class Game {
     // Easy mode grants infinite lives — never frustrating Game Over for Jacob!
     if (this.activeDifficulty === 'easy') {
       this.currentLevel?.resetAllCrumbleTiles();
+      this.currentLevel?.resetSampleTracking();
       this.ball.respawnAt(this.lastCheckpointPos);
       this.cameraCtrl.reset(this.ball.getPosition(), this.lastCheckpointYaw);
       this.ui.showToast('🛡️ Prøv igen!', 1100);
@@ -510,6 +512,7 @@ export class Game {
       this.setState('GAME_OVER');
     } else {
       this.currentLevel?.resetAllCrumbleTiles();
+      this.currentLevel?.resetSampleTracking();
       this.ball.respawnAt(this.lastCheckpointPos);
       this.cameraCtrl.reset(this.ball.getPosition(), this.lastCheckpointYaw);
     }
@@ -972,6 +975,22 @@ export class Game {
       }
 
       const nearest = this.currentLevel.sampleNearest(bPos.x, bPos.y, bPos.z);
+      const segs = this.currentLevel.definition.segments;
+      const curSeg = segs[nearest.segIndex];
+      const nextSeg = segs[nearest.segIndex + 1];
+      const nearDrop = curSeg?.kind === 'drop_fall' || nextSeg?.kind === 'drop_fall';
+      const isFalling = !this.ball.isGrounded && bVel.y < -2.2;
+      const occluded =
+        !this.ball.isGrounded &&
+        this.physics.raycastSegment(
+          bPos.x,
+          bPos.y,
+          bPos.z,
+          this.camera.position.x,
+          this.camera.position.y,
+          this.camera.position.z,
+          this.ball.collider
+        );
       // Keep directional shadow frustum centered neatly around the rolling ball
       this.sunLight.position.set(bPos.x + 22, bPos.y + 38, bPos.z + 18);
       this.sunLight.target.position.copy(bPos);
@@ -990,6 +1009,9 @@ export class Game {
           manualActive: snap.cameraManualActive,
           hasMoveInput: Math.hypot(snap.moveX, snap.moveY) > 0.1,
           isBoosting: this.ball.isBoosting(),
+          isFalling,
+          nearDrop,
+          occluded,
         }
       );
 
