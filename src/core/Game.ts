@@ -64,6 +64,7 @@ export class Game {
   private lastCheckpointPos = new THREE.Vector3(0, 1.2, -4.5);
   private lastCheckpointYaw = 0;
   private ballHasMoved = false;
+  private halfwayAnnounced = false;
   private resetCooldown = 0;
   private pendingJump = false;
 
@@ -76,6 +77,8 @@ export class Game {
   private perfScaledDown = false;
   private hudThrottleTimer = 0;
   private readonly isMobileOrTablet: boolean;
+  private readonly speedLinesEl: HTMLElement | null;
+  private readonly menuOrbitTarget = new THREE.Vector3(0, 1, -10);
 
   constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement) {
     this.isMobileOrTablet =
@@ -96,7 +99,8 @@ export class Game {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.2, 420);
 
-    this.textures = new TextureGenerator();
+    this.textures = new TextureGenerator(this.isMobileOrTablet);
+    this.speedLinesEl = document.getElementById('speed-lines');
     this.scene.environment = this.textures.createEnvironmentMap(this.renderer);
 
     this.hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x3b5249, 0.92);
@@ -332,7 +336,7 @@ export class Game {
     this.applyThemeAtmosphere(def.theme);
     const themeCfg = getThemeConfig(def.theme);
     this.physics = new PhysicsWorld(-24 * themeCfg.gravityScale);
-    this.currentLevel = buildLevel(def, this.physics, this.textures);
+    this.currentLevel = buildLevel(def, this.physics, this.textures, this.isMobileOrTablet);
     this.scene.add(this.currentLevel.group);
 
     this.ball.attachToWorld(
@@ -380,10 +384,12 @@ export class Game {
     this.simTime = 0;
     this.accumulator = 0;
     this.ballHasMoved = false;
+    this.halfwayAnnounced = false;
     this.resetCooldown = 0;
     this.pendingJump = false;
 
     this.setState('PLAYING');
+    this.ui.showFloatingPop('🏁 KLAR — RUL!', '#4ade80');
     this.ui.showToast(
       isDaily
         ? `📅 Dagens bane (${getThemeConfig(def.theme).icon} ${getThemeConfig(def.theme).name})`
@@ -472,6 +478,7 @@ export class Game {
     this.resetCooldown = 0.5;
     this.pendingJump = false;
     this.currentLevel.resetAllCrumbleTiles();
+    this.currentLevel.resetSeesaws();
     this.currentLevel.resetSampleTracking();
     this.ball.respawnAt(this.lastCheckpointPos);
     this.cameraCtrl.reset(this.ball.getPosition(), this.lastCheckpointYaw);
@@ -487,6 +494,7 @@ export class Game {
     // Easy mode grants infinite lives — never frustrating Game Over for Jacob!
     if (this.activeDifficulty === 'easy') {
       this.currentLevel?.resetAllCrumbleTiles();
+      this.currentLevel?.resetSeesaws();
       this.currentLevel?.resetSampleTracking();
       this.ball.respawnAt(this.lastCheckpointPos);
       this.cameraCtrl.reset(this.ball.getPosition(), this.lastCheckpointYaw);
@@ -512,6 +520,7 @@ export class Game {
       this.setState('GAME_OVER');
     } else {
       this.currentLevel?.resetAllCrumbleTiles();
+      this.currentLevel?.resetSeesaws();
       this.currentLevel?.resetSampleTracking();
       this.ball.respawnAt(this.lastCheckpointPos);
       this.cameraCtrl.reset(this.ball.getPosition(), this.lastCheckpointYaw);
@@ -591,9 +600,16 @@ export class Game {
   ): void {
     this.state = next;
     this.pendingJump = false;
+    if (next === 'PLAYING' && typeof document !== 'undefined') {
+      const ae = document.activeElement;
+      if (ae instanceof HTMLElement && ae !== document.body) {
+        ae.blur();
+      }
+    }
     this.input.setTouchControlsActive(next === 'PLAYING');
     if (next !== 'PLAYING') {
       this.sound.stopRolling();
+      if (this.speedLinesEl) this.speedLinesEl.style.opacity = '0';
     }
     this.ui.render(next, {
       levelComplete,
@@ -625,6 +641,7 @@ export class Game {
       seedString: level?.definition.seedString ?? '',
       debugMode: this.profiles.data.settings.debugMode,
       muted: this.sound.muted,
+      inputMode: this.input.inputMode,
     };
   }
 
@@ -655,19 +672,28 @@ export class Game {
         st.collected = true;
         st.mesh.visible = false;
         this.starsCollected += 1;
-        const nowMs = performance.now();
-        if (nowMs - this.lastStarPickupMs < 1300) {
-          this.starCombo += 1;
+        if (st.value > 1) {
+          const prof = this.profiles.getActiveProfile();
+          if (prof) this.profiles.addStars(prof.id, st.value - 1);
+          this.sound.playMegaStar();
+          this.input.rumble(0.42, 140);
+          this.particles.burstConfetti(st.mesh.position, 22);
+          this.ui.showFloatingPop(`🌟 MEGA-STJERNE! +${st.value} ⭐`, '#fde047');
         } else {
-          this.starCombo = 1;
+          const nowMs = performance.now();
+          if (nowMs - this.lastStarPickupMs < 1300) {
+            this.starCombo += 1;
+          } else {
+            this.starCombo = 1;
+          }
+          this.lastStarPickupMs = nowMs;
+          if (this.starCombo === 3 || this.starCombo === 5 || this.starCombo === 8) {
+            this.ui.showFloatingPop(`🔥 x${this.starCombo}!`, '#fb923c');
+          }
+          this.sound.playStar();
+          this.input.rumble(0.18, 55);
+          this.particles.burstStars(st.mesh.position, 10);
         }
-        this.lastStarPickupMs = nowMs;
-        if (this.starCombo === 3 || this.starCombo === 5 || this.starCombo === 8) {
-          this.ui.showFloatingPop(`🔥 x${this.starCombo}!`, '#fb923c');
-        }
-        this.sound.playStar();
-        this.input.rumble(0.18, 55);
-        this.particles.burstStars(st.mesh.position, 10);
       }
     }
 
@@ -889,7 +915,7 @@ export class Game {
         this.cameraCtrl.updateMenuOrbit(
           this.camera,
           dt,
-          new THREE.Vector3(0, 1, -10),
+          this.menuOrbitTarget,
           0
         );
       }
@@ -937,10 +963,26 @@ export class Game {
         this.input.rumble(ev.landImpact * 0.25, 65);
       }
 
+      const prePos = this.ball.body.translation();
+      this.currentLevel.updateSeesaws(prePos, FIXED_DT);
+
       this.physics.step(this.simTime, FIXED_DT);
 
       const bPos = this.ball.body.translation();
       const nearest = this.currentLevel.sampleNearest(bPos.x, bPos.y, bPos.z);
+      if (!this.halfwayAnnounced && nearest.progress >= 0.5 && nearest.progress < 0.92) {
+        this.halfwayAnnounced = true;
+        this.sound.playMilestone();
+        this.ui.showFloatingPop('⚡ HALVVEJS!', '#38bdf8');
+      }
+      if (this.speedLinesEl) {
+        const fast = this.ball.isBoosting()
+          ? 0.88
+          : this.ball.horizontalSpeed > 15.5
+            ? Math.min(0.7, (this.ball.horizontalSpeed - 15.5) / 10)
+            : 0;
+        this.speedLinesEl.style.opacity = fast > 0.02 ? fast.toFixed(2) : '0';
+      }
       const post = this.ball.postPhysicsStep(nearest.nearestY);
       if (post.fell) {
         fellThisFrame = true;
@@ -975,6 +1017,19 @@ export class Game {
       }
 
       const nearest = this.currentLevel.sampleNearest(bPos.x, bPos.y, bPos.z);
+      if (!this.halfwayAnnounced && nearest.progress >= 0.5 && nearest.progress < 0.92) {
+        this.halfwayAnnounced = true;
+        this.sound.playMilestone();
+        this.ui.showFloatingPop('⚡ HALVVEJS!', '#38bdf8');
+      }
+      if (this.speedLinesEl) {
+        const fast = this.ball.isBoosting()
+          ? 0.88
+          : this.ball.horizontalSpeed > 15.5
+            ? Math.min(0.7, (this.ball.horizontalSpeed - 15.5) / 10)
+            : 0;
+        this.speedLinesEl.style.opacity = fast > 0.02 ? fast.toFixed(2) : '0';
+      }
       const segs = this.currentLevel.definition.segments;
       const curSeg = segs[nearest.segIndex];
       const nextSeg = segs[nearest.segIndex + 1];

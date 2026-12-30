@@ -102,20 +102,35 @@ describe('LevelGenerator', () => {
     expect(d1.dailyDate).toBe('2026-12-30');
   });
 
-  it('includes smash_stack, bold 90/180 turns, and tall_spinner obstacles', () => {
+  it('includes smash_stack, bold 90/180 turns, sharp corners, zigzag chicanes, tall_spinner, seesaw_bridge, stomper, and mega stars', () => {
     let smashCount = 0;
     let bigTurnCount = 0;
+    let sharpCount = 0;
+    let zigzagCount = 0;
     let tallCount = 0;
+    let seesawCount = 0;
+    let stomperCount = 0;
+    let megaStarCount = 0;
     for (let lvl = 1; lvl <= 25; lvl++) {
       const def = generateLevel({ difficulty: 'medium', levelNumber: lvl, theme: 'ice' });
+      megaStarCount += def.stars.filter((s) => (s.value ?? 1) > 1).length;
       for (const seg of def.segments) {
         if (seg.kind === 'turn_90' || seg.kind === 'hairpin_180') bigTurnCount++;
+        if (seg.kind === 'sharp_corner') sharpCount++;
+        if (seg.kind === 'zigzag_chicane') zigzagCount++;
+        if (seg.kind === 'seesaw_bridge') seesawCount++;
         if (seg.obstacles.some((o) => o.kind === 'smash_stack')) smashCount++;
         if (seg.obstacles.some((o) => o.kind === 'tall_spinner')) tallCount++;
+        if (seg.obstacles.some((o) => o.kind === 'stomper')) stomperCount++;
       }
     }
     expect(smashCount).toBeGreaterThan(0);
     expect(bigTurnCount).toBeGreaterThan(0);
+    expect(sharpCount).toBeGreaterThan(0);
+    expect(zigzagCount).toBeGreaterThan(0);
     expect(tallCount).toBeGreaterThan(0);
+    expect(seesawCount).toBeGreaterThan(0);
+    expect(stomperCount).toBeGreaterThan(0);
+    expect(megaStarCount).toBeGreaterThan(0);
   });
 });

@@ -73,7 +73,7 @@ export class SoundEngine {
       return;
     }
     const norm = Math.min(1, speed / 16);
-    const baseFreq = this.pack === 'space' ? 92 : this.pack === 'retro' ? 78 : 58;
+    const baseFreq = this.pack === 'space' ? 92 : this.pack === 'retro' ? 78 : this.pack === 'marimba' ? 68 : 58;
     this.rollOsc.frequency.setTargetAtTime(baseFreq + norm * 65, now, 0.06);
     this.rollFilter.frequency.setTargetAtTime(160 + norm * 280, now, 0.06);
     this.rollGain.gain.setTargetAtTime(norm * 0.08 * this.rollVolume, now, 0.06);
@@ -114,12 +114,21 @@ export class SoundEngine {
       this.playTone(240, 560, 0.14, 'square', 0.12);
     } else if (this.pack === 'space') {
       this.playTone(320, 880, 0.22, 'sine', 0.16);
+    } else if (this.pack === 'marimba') {
+      this.playTone(294, 440, 0.16, 'sine', 0.22);
+      this.playTone(588, 659, 0.11, 'triangle', 0.09, 0.02);
     } else {
       this.playTone(240, 490, 0.16, 'triangle', 0.2);
     }
   }
 
   public playJumpPad(): void {
+    if (this.pack === 'marimba') {
+      this.playTone(262, 523, 0.2, 'sine', 0.24);
+      this.playTone(523, 784, 0.24, 'triangle', 0.15, 0.05);
+      this.playTone(784, 1046, 0.2, 'sine', 0.12, 0.1);
+      return;
+    }
     this.playTone(180, 880, 0.32, this.pack === 'retro' ? 'square' : 'sine', 0.24);
     this.playTone(360, 1080, 0.24, 'triangle', 0.15, 0.06);
   }
@@ -138,6 +147,13 @@ export class SoundEngine {
     }
     this.lastStarTime = now;
     const semitoneMul = Math.pow(2, this.starCombo / 12);
+    if (this.pack === 'marimba') {
+      const base = 523 * semitoneMul;
+      this.playTone(base, base, 0.16, 'sine', 0.2);
+      this.playTone(base * 2, base * 2, 0.09, 'triangle', 0.08, 0.005);
+      this.playTone(base * 1.25, base * 1.25, 0.18, 'sine', 0.15, 0.055);
+      return;
+    }
     const base = this.pack === 'space' ? 660 : 587;
     const wave: OscillatorType = this.pack === 'retro' ? 'square' : 'sine';
     this.playTone(base * semitoneMul, base * semitoneMul * 1.12, 0.13, wave, 0.16);
@@ -177,7 +193,10 @@ export class SoundEngine {
     const delays = [0, 0.1, 0.2, 0.32, 0.48, 0.58];
     const durs = [0.16, 0.16, 0.16, 0.26, 0.14, 0.48];
     notes.forEach((n, i) => {
-      this.playTone(n, n, durs[i], this.pack === 'retro' ? 'square' : 'triangle', 0.2, delays[i]);
+      this.playTone(n, n, durs[i], this.pack === 'retro' ? 'square' : this.pack === 'marimba' ? 'sine' : 'triangle', 0.2, delays[i]);
+      if (this.pack === 'marimba') {
+        this.playTone(n * 2, n * 2, durs[i] * 0.5, 'triangle', 0.07, delays[i]);
+      }
     });
   }
 
@@ -203,6 +222,19 @@ export class SoundEngine {
   public playRingBonus(): void {
     this.playTone(587, 784, 0.16, 'triangle', 0.2, 0);
     this.playTone(880, 1175, 0.26, 'sine', 0.2, 0.08);
+  }
+
+  public playMegaStar(): void {
+    // Sparkling major-9th arpeggio
+    const notes = [523, 659, 784, 1175];
+    notes.forEach((n, i) => {
+      this.playTone(n, n * 1.02, 0.26, i === 3 ? 'sine' : 'triangle', 0.2, i * 0.065);
+    });
+  }
+
+  public playMilestone(): void {
+    this.playTone(587, 587, 0.14, 'triangle', 0.18, 0);
+    this.playTone(880, 880, 0.24, 'sine', 0.2, 0.08);
   }
 
   public dispose(): void {

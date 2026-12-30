@@ -80,6 +80,7 @@ export interface HUDUpdateData {
   seedString: string;
   debugMode: boolean;
   muted: boolean;
+  inputMode?: 'keyboard' | 'gamepad' | 'touch';
 }
 
 function escapeHtml(s: string): string {
@@ -273,6 +274,11 @@ export class UIManager {
     }
     if (this.hudTutorial) {
       this.hudTutorial.classList.toggle('hidden', !data.showTutorial);
+      if (data.inputMode === 'keyboard') {
+        this.hudTutorial.innerHTML = '<span>WASD / ⬆️⬅️⬇️➡️</span><span>·</span><span class="tut-arrow">␣ Hop</span>';
+      } else {
+        this.hudTutorial.innerHTML = '<span>🕹️</span><span>➡️</span><span class="tut-arrow">⬆️</span>';
+      }
     }
     if (this.hudPowerups) {
       if (data.activePowerups.length === 0) {
@@ -326,7 +332,7 @@ export class UIManager {
             <div class="profile-name">Ny spiller</div>
           </button>
         </div>
-        <div style="position:fixed; bottom:10px; right:14px; font-size:0.78rem; font-weight:800; opacity:0.65; pointer-events:none;">v8</div>
+        <div style="position:fixed; bottom:10px; right:14px; font-size:0.78rem; font-weight:800; opacity:0.65; pointer-events:none;">v9</div>
       </div>
     `;
 
@@ -498,6 +504,7 @@ export class UIManager {
           }
           <button class="btn btn-slate" id="btn-daily">📅 Dagens bane</button>
         </div>
+        <div class="controls-strip">⌨️ WASD / Piletaster · ␣ Hop · 🖱️ Højreklik = Kamera · R = Checkpoint</div>
       </div>
     `;
 
@@ -745,9 +752,9 @@ export class UIManager {
         </div>
         <div class="hud-powerup" id="hud-powerups"></div>
         <div class="tutorial-hint hidden" id="hud-tutorial">
-          <span>🕹️</span>
-          <span>➡️</span>
-          <span class="tut-arrow">⬆️</span>
+          <span>WASD / ⬆️⬅️⬇️➡️</span>
+          <span>·</span>
+          <span class="tut-arrow">␣ Hop</span>
         </div>
         ${
           hud.debugMode

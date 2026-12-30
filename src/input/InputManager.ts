@@ -37,6 +37,7 @@ export class InputManager {
   public onAnyUserGesture?: () => void;
 
   private keys = new Set<string>();
+  private keyChars = new Set<string>();
   private jumpQueued = false;
   private resetQueued = false;
   private pauseQueued = false;
@@ -79,10 +80,21 @@ export class InputManager {
   private boundKeyUp = (e: KeyboardEvent) => this.handleKeyUp(e);
   private boundBlur = () => {
     this.keys.clear();
+    this.keyChars.clear();
     this.rmbDragging = false;
     this.rmbPointerId = null;
     this.rmbDeltaX = 0;
     this.rmbDeltaY = 0;
+  };
+  private boundVisibilityChange = () => {
+    if (document.hidden) {
+      this.keys.clear();
+      this.keyChars.clear();
+      this.rmbDragging = false;
+      this.rmbPointerId = null;
+      this.rmbDeltaX = 0;
+      this.rmbDeltaY = 0;
+    }
   };
   private boundContextMenu = (e: MouseEvent) => {
     if (e.target instanceof HTMLCanvasElement) {
@@ -105,6 +117,7 @@ export class InputManager {
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
     window.addEventListener('blur', this.boundBlur);
+    document.addEventListener('visibilitychange', this.boundVisibilityChange);
     window.addEventListener('contextmenu', this.boundContextMenu);
     window.addEventListener('gamepadconnected', this.boundGamepadConnected);
     window.addEventListener('gamepaddisconnected', this.boundGamepadDisconnected);
@@ -210,28 +223,45 @@ export class InputManager {
 
     this.setMode('keyboard');
     const code = e.code;
+    const ch = typeof e.key === 'string' ? e.key.toLowerCase() : '';
 
     if (
-      code === 'Space' ||
-      code === 'ArrowUp' ||
-      code === 'ArrowDown' ||
-      code === 'ArrowLeft' ||
-      code === 'ArrowRight'
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      (code === 'Space' ||
+        code === 'ArrowUp' ||
+        code === 'ArrowDown' ||
+        code === 'ArrowLeft' ||
+        code === 'ArrowRight' ||
+        code === 'KeyW' ||
+        code === 'KeyA' ||
+        code === 'KeyS' ||
+        code === 'KeyD' ||
+        ch === 'w' ||
+        ch === 'a' ||
+        ch === 's' ||
+        ch === 'd')
     ) {
       e.preventDefault();
     }
 
-    if (!this.keys.has(code)) {
-      if (code === 'Space') this.jumpQueued = true;
-      if (code === 'KeyR') this.resetQueued = true;
-      if (code === 'Escape' || code === 'KeyP') this.pauseQueued = true;
+    const alreadyHeld = this.keys.has(code) || (ch !== '' && this.keyChars.has(ch));
+    if (!alreadyHeld) {
+      if (code === 'Space' || ch === ' ') this.jumpQueued = true;
+      if (code === 'KeyR' || ch === 'r') this.resetQueued = true;
+      if (code === 'Escape' || code === 'KeyP' || ch === 'p') this.pauseQueued = true;
       if (code === 'Enter') this.confirmQueued = true;
     }
     this.keys.add(code);
+    if (ch) this.keyChars.add(ch);
   }
 
   private handleKeyUp(e: KeyboardEvent): void {
     this.keys.delete(e.code);
+    if (typeof e.key === 'string') {
+      this.keyChars.delete(e.key.toLowerCase());
+    }
   }
 
   private handleGamepadConnected(e: GamepadEvent): void {
@@ -350,7 +380,7 @@ export class InputManager {
     let moveY = 0;
     let rightX = 0;
     let rightY = 0;
-    let jumpHeld = this.jumpPointerIds.size > 0 || this.keys.has('Space');
+    let jumpHeld = this.jumpPointerIds.size > 0 || this.keys.has('Space') || this.keyChars.has(' ');
     let jumpJustPressed = this.jumpQueued;
     let resetJustPressed = this.resetQueued;
     let pauseJustPressed = this.pauseQueued;
@@ -368,11 +398,11 @@ export class InputManager {
     this.backQueued = false;
     this.confirmQueued = false;
 
-    // Keyboard steering
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveY += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveY -= 1;
+    // Keyboard steering (WASD + Arrow keys, code + key fallback)
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.keyChars.has('a')) moveX -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.keyChars.has('d')) moveX += 1;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.keyChars.has('w')) moveY += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.keyChars.has('s')) moveY -= 1;
 
     // Touch steering
     if (Math.hypot(this.touchMoveX, this.touchMoveY) > 0.08) {
@@ -503,6 +533,7 @@ export class InputManager {
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
     window.removeEventListener('blur', this.boundBlur);
+    document.removeEventListener('visibilitychange', this.boundVisibilityChange);
     window.removeEventListener('contextmenu', this.boundContextMenu);
     window.removeEventListener('gamepadconnected', this.boundGamepadConnected);
     window.removeEventListener('gamepaddisconnected', this.boundGamepadDisconnected);

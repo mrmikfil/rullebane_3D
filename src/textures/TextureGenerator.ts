@@ -26,7 +26,8 @@ function finalizeTexture(
 }
 
 export class TextureGenerator {
-  private ballMatCache = new Map<BallSkinId, THREE.MeshPhysicalMaterial>();
+  private readonly lowPower: boolean;
+  private ballMatCache = new Map<BallSkinId, THREE.MeshStandardMaterial>();
   private trackTexCache = new Map<ThemeId, THREE.CanvasTexture>();
   private trackBumpCache = new Map<ThemeId, THREE.CanvasTexture>();
   private sideTexCache = new Map<ThemeId, THREE.CanvasTexture>();
@@ -48,7 +49,8 @@ export class TextureGenerator {
   public readonly auroraTexture: THREE.CanvasTexture;
   public readonly rainbowTexture: THREE.CanvasTexture;
 
-  constructor() {
+  constructor(lowPower = false) {
+    this.lowPower = lowPower;
     this.shadowTexture = this.createShadowTexture();
     this.glowTexture = this.createGlowTexture();
     this.boostTexture = this.createBoostTexture();
@@ -121,7 +123,7 @@ export class TextureGenerator {
     return this.envRT.texture;
   }
 
-  public getBallMaterial(skin: BallSkinId): THREE.MeshPhysicalMaterial {
+  public getBallMaterial(skin: BallSkinId): THREE.MeshStandardMaterial {
     const cached = this.ballMatCache.get(skin);
     if (cached) return cached;
 
@@ -169,6 +171,21 @@ export class TextureGenerator {
     } else if (skin === 'dino') {
       roughness = 0.32;
       clearcoat = 0.65;
+    } else if (skin === 'watermelon') {
+      roughness = 0.24;
+      clearcoat = 0.78;
+    } else if (skin === 'robot') {
+      metalness = 0.78;
+      roughness = 0.22;
+      clearcoat = 0.6;
+      emissive = 0x0891b2;
+      emissiveIntensity = 0.22;
+    } else if (skin === 'dragon') {
+      metalness = 0.35;
+      roughness = 0.26;
+      clearcoat = 0.85;
+      emissive = 0xf59e0b;
+      emissiveIntensity = 0.22;
     } else if (skin === 'basketball') {
       roughness = 0.55;
       clearcoat = 0.25;
@@ -179,18 +196,29 @@ export class TextureGenerator {
       clearcoat = 0.72;
     }
 
-    const mat = new THREE.MeshPhysicalMaterial({
-      map: tex,
-      metalness,
-      roughness,
-      clearcoat,
-      clearcoatRoughness,
-      emissive,
-      emissiveIntensity,
-      bumpMap: bumpMap ?? undefined,
-      bumpScale,
-      envMapIntensity: skin === 'gold' || skin === 'disco' ? 1.4 : 1.05,
-    });
+    const mat = this.lowPower
+      ? new THREE.MeshStandardMaterial({
+          map: tex,
+          metalness,
+          roughness,
+          emissive,
+          emissiveIntensity,
+          bumpMap: bumpMap ?? undefined,
+          bumpScale,
+          envMapIntensity: skin === 'gold' || skin === 'disco' ? 1.3 : 1.0,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          map: tex,
+          metalness,
+          roughness,
+          clearcoat,
+          clearcoatRoughness,
+          emissive,
+          emissiveIntensity,
+          bumpMap: bumpMap ?? undefined,
+          bumpScale,
+          envMapIntensity: skin === 'gold' || skin === 'disco' ? 1.4 : 1.05,
+        });
     this.ballMatCache.set(skin, mat);
     return mat;
   }
@@ -649,6 +677,115 @@ export class TextureGenerator {
           ctx.beginPath();
           ctx.arc(sx, sy, sr, 0, Math.PI * 2);
           ctx.fill();
+        }
+        break;
+      }
+      case 'watermelon': {
+        // Vibrant striped green rind + juicy equatorial pink/red slice band with black seeds!
+        ctx.fillStyle = '#16a34a';
+        ctx.fillRect(0, 0, 512, 256);
+        ctx.fillStyle = '#14532d';
+        for (let x = 0; x < 512; x += 48) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.quadraticCurveTo(x + 22, 64, x + 6, 128);
+          ctx.quadraticCurveTo(x - 10, 192, x + 10, 256);
+          ctx.lineTo(x + 30, 256);
+          ctx.quadraticCurveTo(x + 12, 192, x + 28, 128);
+          ctx.quadraticCurveTo(x + 42, 64, x + 20, 0);
+          ctx.closePath();
+          ctx.fill();
+        }
+        // Crisp white rind strip + juicy red melon equator band
+        ctx.fillStyle = '#f0fdf4';
+        ctx.fillRect(0, 92, 512, 72);
+        ctx.fillStyle = '#f43f5e';
+        ctx.fillRect(0, 102, 512, 52);
+        ctx.fillStyle = '#111827';
+        for (let i = 0; i < 16; i++) {
+          const sx = 16 + i * 32;
+          const sy = i % 2 === 0 ? 118 : 138;
+          ctx.beginPath();
+          ctx.ellipse(sx, sy, 4.5, 8, i % 2 === 0 ? -0.25 : 0.25, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        break;
+      }
+      case 'robot': {
+        // Brushed metallic titanium panels, bolts, cyan LED visor & glowing chest vents
+        const g = ctx.createLinearGradient(0, 0, 0, 256);
+        g.addColorStop(0, '#cbd5e1');
+        g.addColorStop(0.5, '#94a3b8');
+        g.addColorStop(1, '#475569');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 512, 256);
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 5;
+        for (let x = 0; x <= 512; x += 128) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, 256);
+          ctx.stroke();
+        }
+        ctx.strokeRect(0, 72, 512, 112);
+        // Glowing cyan LED visor strip with pixel eyes
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 102, 512, 46);
+        ctx.fillStyle = '#22d3ee';
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = '#22d3ee';
+        for (const vx of [110, 165, 345, 400]) {
+          ctx.fillRect(vx - 14, 114, 28, 22);
+        }
+        ctx.shadowBlur = 0;
+        // Corner panel bolts
+        ctx.fillStyle = '#1e293b';
+        for (let x = 18; x < 512; x += 128) {
+          for (const by of [86, 170]) {
+            ctx.beginPath();
+            ctx.arc(x, by, 5, 0, Math.PI * 2);
+            ctx.arc(x + 92, by, 5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        // Core energy vent stripes
+        ctx.fillStyle = '#fbbf24';
+        for (let x = 44; x < 512; x += 128) {
+          ctx.fillRect(x, 200, 40, 10);
+          ctx.fillRect(x + 8, 218, 24, 8);
+        }
+        break;
+      }
+      case 'dragon': {
+        // Layered emerald-to-violet dragon scales with glowing golden crack veins!
+        const g = ctx.createLinearGradient(0, 0, 512, 256);
+        g.addColorStop(0, '#059669');
+        g.addColorStop(0.5, '#0f766e');
+        g.addColorStop(1, '#581c87');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 512, 256);
+        // Glowing golden magma veins beneath scales
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(0, 128);
+        ctx.bezierCurveTo(120, 40, 220, 210, 360, 120);
+        ctx.bezierCurveTo(430, 80, 480, 160, 512, 128);
+        ctx.stroke();
+        // Overlapping scalloped dragon scales
+        for (let row = 0; row < 9; row++) {
+          const y = row * 32;
+          const offset = (row % 2) * 24;
+          for (let col = -1; col < 12; col++) {
+            const x = col * 48 + offset;
+            ctx.fillStyle = row < 3 ? '#10b981' : row < 6 ? '#0d9488' : '#7c3aed';
+            ctx.beginPath();
+            ctx.arc(x, y, 24, 0, Math.PI);
+            ctx.fill();
+            ctx.strokeStyle = row % 2 === 0 ? '#fde047' : '#064e3b';
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+          }
         }
         break;
       }

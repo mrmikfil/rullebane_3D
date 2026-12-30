@@ -29,7 +29,10 @@ export type BallSkinId =
   | 'smiley'
   | 'ladybug'
   | 'dino'
-  | 'galaxy';
+  | 'galaxy'
+  | 'watermelon'
+  | 'robot'
+  | 'dragon';
 
 export type TrailId =
   | 'none'
@@ -38,9 +41,10 @@ export type TrailId =
   | 'fire'
   | 'bubbles'
   | 'snowflakes'
-  | 'confetti';
+  | 'confetti'
+  | 'lightning';
 
-export type SoundPackId = 'standard' | 'cartoon' | 'retro' | 'space';
+export type SoundPackId = 'standard' | 'cartoon' | 'retro' | 'space' | 'marimba';
 
 export type PowerupType = 'magnet' | 'giant' | 'superjump';
 
@@ -53,6 +57,8 @@ export type SegmentKind =
   | 's_curve'
   | 'turn_90'
   | 'hairpin_180'
+  | 'sharp_corner'
+  | 'zigzag_chicane'
   | 'ramp_up'
   | 'ramp_down'
   | 'steep_hill_up'
@@ -60,6 +66,7 @@ export type SegmentKind =
   | 'drop_fall'
   | 'trampoline_run'
   | 'crumble_bridge'
+  | 'seesaw_bridge'
   | 'bridge'
   | 'gap'
   | 'moving_platform_h'
@@ -80,6 +87,7 @@ export type ObstacleKind =
   | 'pusher_wall'
   | 'sweeper'
   | 'tall_spinner'
+  | 'stomper'
   | 'pendulum'
   | 'sliding_gate'
   | 'wind_fan'
@@ -112,6 +120,7 @@ export interface StarData {
   id: string;
   position: Vec3;
   collected?: boolean;
+  value?: number;
 }
 
 export interface PowerupData {
@@ -162,6 +171,8 @@ export interface SegmentData {
   sampleWidths?: number[];
   /** Optional per-sample roll angle in radians (for sideways tilted/banked tracks) */
   sampleRolls?: number[];
+  /** Direction of turn for sharp_corner / zigzag_chicane chevron signs (+1 left, -1 right) */
+  cornerDir?: 1 | -1;
   obstacles: ObstacleData[];
   movingPlatform?: MovingPlatformData;
   /** Bounding circle radius around midpoint for fast overlap checks */

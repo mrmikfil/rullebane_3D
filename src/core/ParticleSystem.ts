@@ -113,6 +113,21 @@ export class ParticleSystem {
     } else if (trail === 'confetti') {
       const c = RAINBOW_COLORS[Math.floor(Math.random() * RAINBOW_COLORS.length)];
       this.spawn(pos.x + rx * 1.2, pos.y + 0.1, pos.z + rz * 1.2, rx * 4, 2.2 + Math.random() * 1.8, rz * 4, c, 0.85, 0.9, -6.5);
+    } else if (trail === 'lightning') {
+      const c = Math.random() > 0.45 ? 0x38bdf8 : 0xfef08a;
+      const side = Math.random() > 0.5 ? 1 : -1;
+      this.spawn(
+        pos.x + rx * 0.9,
+        pos.y + (Math.random() - 0.3) * 0.45,
+        pos.z + rz * 0.9,
+        side * (2.6 + Math.random() * 3.2),
+        1.6 + Math.random() * 2.4,
+        (Math.random() - 0.5) * 3.0,
+        c,
+        0.26,
+        0.78,
+        -2
+      );
     }
   }
 

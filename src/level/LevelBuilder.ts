@@ -10,6 +10,7 @@ export interface ActiveStar {
   basePos: THREE.Vector3;
   collected: boolean;
   phase: number;
+  value: number;
 }
 
 export interface ActivePowerup {
@@ -78,6 +79,22 @@ export interface ActiveCrumbleTile {
   shakeDuration: number;
   halfWidth: number;
   halfLength: number;
+}
+
+export interface ActiveSeesaw {
+  body: ReturnType<PhysicsWorld['addKinematicBox']>;
+  mesh: THREE.Mesh;
+  pivotPos: THREE.Vector3;
+  yaw: number;
+  halfWidth: number;
+  halfLength: number;
+  angle: number;
+  angVel: number;
+  maxAngle: number;
+  fwdX: number;
+  fwdZ: number;
+  rightX: number;
+  rightZ: number;
 }
 
 export interface ActiveSlowZone {
@@ -153,6 +170,7 @@ export class BuiltLevel {
   public readonly windZones: WindZone[] = [];
   public readonly windVisuals: AnimatedWindStreak[] = [];
   public readonly crumbleTiles: ActiveCrumbleTile[] = [];
+  public readonly seesaws: ActiveSeesaw[] = [];
   public readonly slowZones: ActiveSlowZone[] = [];
   public readonly skyRings: ActiveSkyRing[] = [];
   public readonly pads: PadTrigger[] = [];
@@ -198,9 +216,16 @@ export class BuiltLevel {
       for (let pi = 0; pi < count; pi++) {
         const pt = seg.samples[pi];
         const t = count > 1 ? pi / (count - 1) : 0;
-        const yaw = seg.startYaw + (seg.endYaw - seg.startYaw) * t;
         const nextPt = seg.samples[Math.min(count - 1, pi + 1)];
         const prevPt = seg.samples[Math.max(0, pi - 1)];
+        const yaw =
+          seg.kind === 'sharp_corner' || seg.kind === 'zigzag_chicane' || seg.kind === 's_curve'
+            ? pi === 0
+              ? seg.startYaw
+              : pi === count - 1
+                ? seg.endYaw
+                : Math.atan2(-(nextPt.x - prevPt.x), -(nextPt.z - prevPt.z))
+            : seg.startYaw + (seg.endYaw - seg.startYaw) * t;
         const horiz = Math.max(0.1, Math.hypot(nextPt.x - prevPt.x, nextPt.z - prevPt.z));
         const slopeY = (nextPt.y - prevPt.y) / horiz;
         const progress = Math.min(1, (si + t) / Math.max(1, totalSegs - 0.1));
@@ -313,6 +338,7 @@ export class BuiltLevel {
     }
 
     for (const pin of this.pins) {
+      if (pin.entry.body.isSleeping()) continue;
       const t = pin.entry.body.translation();
       const r = pin.entry.body.rotation();
       pin.mesh.position.set(t.x, t.y, t.z);
@@ -349,11 +375,10 @@ export class BuiltLevel {
       sr.mesh.rotation.y = time * 1.4 + sr.phase;
     }
 
-    // Animate crumbling falling tiles
+    // Animate crumbling falling tiles (skip redundant WASM sync while idle!)
     for (const ct of this.crumbleTiles) {
       if (ct.state === 'idle') {
-        ct.mesh.position.copy(ct.basePos);
-        ct.body.setNextKinematicTranslation({ x: ct.basePos.x, y: ct.basePos.y, z: ct.basePos.z });
+        continue;
       } else if (ct.state === 'shaking') {
         ct.timer += dt;
         const jx = (Math.random() - 0.5) * 0.16;
@@ -413,6 +438,49 @@ export class BuiltLevel {
   public resetAllCrumbleTiles(): void {
     for (const ct of this.crumbleTiles) {
       this.resetCrumbleTile(ct);
+    }
+  }
+
+  public updateSeesaws(ballPos: Vec3, dt: number): void {
+    for (const s of this.seesaws) {
+      const dx = ballPos.x - s.pivotPos.x;
+      const dy = ballPos.y - s.pivotPos.y;
+      const dz = ballPos.z - s.pivotPos.z;
+      const along = dx * s.fwdX + dz * s.fwdZ;
+      const lat = dx * s.rightX + dz * s.rightZ;
+
+      let target = 0;
+      if (Math.abs(along) <= s.halfLength + 0.6 && Math.abs(lat) <= s.halfWidth + 0.6 && Math.abs(dy) < 2.8) {
+        // Positive X pitch in YXZ pushes local -Z (forward, along > 0) DOWN!
+        target = Math.max(-s.maxAngle, Math.min(s.maxAngle, (along / s.halfLength) * s.maxAngle));
+      }
+
+      const stiffness = target === 0 ? 7.5 : 14.0;
+      const damping = 4.6;
+      const accel = (target - s.angle) * stiffness - s.angVel * damping;
+      s.angVel += accel * dt;
+      s.angle += s.angVel * dt;
+      if (s.angle > s.maxAngle) {
+        s.angle = s.maxAngle;
+        if (s.angVel > 0) s.angVel = 0;
+      } else if (s.angle < -s.maxAngle) {
+        s.angle = -s.maxAngle;
+        if (s.angVel < 0) s.angVel = 0;
+      }
+
+      const q = yawToQuat(s.yaw, -s.angle);
+      s.mesh.quaternion.copy(q);
+      s.body.setNextKinematicRotation({ x: q.x, y: q.y, z: q.z, w: q.w });
+    }
+  }
+
+  public resetSeesaws(): void {
+    for (const s of this.seesaws) {
+      s.angle = 0;
+      s.angVel = 0;
+      const q = yawToQuat(s.yaw, 0);
+      s.mesh.quaternion.copy(q);
+      s.body.setNextKinematicRotation({ x: q.x, y: q.y, z: q.z, w: q.w });
     }
   }
 
@@ -655,7 +723,8 @@ function buildRibbonGeometry(
 export function buildLevel(
   definition: LevelDefinition,
   physics: PhysicsWorld,
-  textures: TextureGenerator
+  textures: TextureGenerator,
+  lowPower = false
 ): BuiltLevel {
   const built = new BuiltLevel(definition, textures);
   const theme = getThemeConfig(definition.theme);
@@ -914,6 +983,7 @@ export function buildLevel(
     if (
       (seg.kind === 'curve' ||
         seg.kind === 's_curve' ||
+        seg.kind === 'zigzag_chicane' ||
         seg.kind === 'turn_90' ||
         seg.kind === 'hairpin_180' ||
         seg.kind === 'wave_hills' ||
@@ -928,7 +998,7 @@ export function buildLevel(
           yaws.push(seg.startYaw);
         } else if (i === seg.samples.length - 1) {
           yaws.push(seg.endYaw);
-        } else if (seg.kind === 's_curve') {
+        } else if (seg.kind === 's_curve' || seg.kind === 'zigzag_chicane') {
           const prev = seg.samples[i - 1];
           const next = seg.samples[i + 1];
           yaws.push(Math.atan2(-(next.x - prev.x), -(next.z - prev.z)));
@@ -963,6 +1033,39 @@ export function buildLevel(
       const sideMesh = new THREE.Mesh(sideGeo, trackSideMat);
       sideMesh.receiveShadow = true;
       built.group.add(topMesh, sideMesh);
+
+      // Bright yellow hazard chevron marker posts on the outer vertices of zigzag_chicane!
+      if (seg.kind === 'zigzag_chicane' && seg.samples.length >= 10) {
+        const postGeo = built.trackGeometry(new THREE.CylinderGeometry(0.16, 0.2, 2.2, 8));
+        const postMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 }));
+        const capGeo = built.trackGeometry(new THREE.BoxGeometry(0.85, 0.85, 0.18));
+        const capMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+        const kDir = seg.cornerDir ?? 1;
+        for (const [sIdx, sideSign] of [
+          [4, -kDir],
+          [8, kDir],
+        ] as Array<[number, number]>) {
+          const pt = seg.samples[sIdx];
+          const prev = seg.samples[sIdx - 1];
+          const next = seg.samples[sIdx + 1];
+          const tYaw = Math.atan2(-(next.x - prev.x), -(next.z - prev.z));
+          const rt = rightDir(tYaw);
+          const sign = new THREE.Group();
+          const pole = new THREE.Mesh(postGeo, postMat);
+          pole.position.y = 1.1;
+          const board = new THREE.Mesh(capGeo, capMat);
+          board.position.y = 2.1;
+          board.rotation.z = Math.PI / 4;
+          sign.add(pole, board);
+          sign.position.set(
+            pt.x + rt.x * sideSign * (seg.width * 0.5 + 0.72),
+            pt.y,
+            pt.z + rt.z * sideSign * (seg.width * 0.5 + 0.72)
+          );
+          sign.rotation.y = tYaw;
+          built.group.add(sign);
+        }
+      }
 
       // Physics sub-box colliders seamlessly aligned under the ribbon (with exact roll & width!)
       const friction =
@@ -1242,6 +1345,91 @@ export function buildLevel(
         0,
         definition.difficulty === 'hard' ? 'none' : 'both'
       );
+    } else if (seg.kind === 'seesaw_bridge') {
+      // Interactive physics-tilting seesaw plank balanced on a central axle!
+      const f = forwardDir(seg.startYaw);
+      const r = rightDir(seg.startYaw);
+      const plankLen = Math.max(8, seg.length - 0.5);
+      const plankH = 0.7;
+      const pivotX = seg.mid.x;
+      const pivotY = seg.mid.y - plankH * 0.5;
+      const pivotZ = seg.mid.z;
+      const q = yawToQuat(seg.startYaw, 0);
+
+      const plankGeo = built.trackGeometry(new THREE.BoxGeometry(seg.width, plankH, plankLen));
+      const plankMat = built.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          map: textures.woodBridgeTexture,
+          color: 0xfde047,
+          roughness: 0.52,
+          metalness: 0.08,
+        })
+      );
+      const plankMesh = new THREE.Mesh(plankGeo, plankMat);
+      plankMesh.position.set(pivotX, pivotY, pivotZ);
+      plankMesh.quaternion.copy(q);
+      plankMesh.receiveShadow = true;
+      plankMesh.castShadow = true;
+
+      // Painted center balance stripe on the seesaw deck
+      const stripeGeo = built.trackGeometry(new THREE.BoxGeometry(seg.width + 0.06, 0.14, 0.75));
+      const stripeMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+      const centerStripe = new THREE.Mesh(stripeGeo, stripeMat);
+      centerStripe.position.y = plankH * 0.45;
+      plankMesh.add(centerStripe);
+      built.group.add(plankMesh);
+
+      // Glowing chunky cylindrical pivot axle + end caps underneath midpoint
+      const axleGeo = built.trackGeometry(new THREE.CylinderGeometry(0.52, 0.52, seg.width + 1.0, 14));
+      axleGeo.rotateZ(Math.PI / 2);
+      const axleMat = built.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          color: 0x334155,
+          metalness: 0.55,
+          roughness: 0.35,
+        })
+      );
+      const axle = new THREE.Mesh(axleGeo, axleMat);
+      axle.position.set(pivotX, pivotY - 0.52, pivotZ);
+      axle.rotation.y = seg.startYaw;
+      const capGeo = built.trackGeometry(new THREE.CylinderGeometry(0.68, 0.68, 0.24, 14));
+      capGeo.rotateZ(Math.PI / 2);
+      const capMat = built.trackMaterial(
+        new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xd97706, emissiveIntensity: 0.4 })
+      );
+      for (const s of [-1, 1]) {
+        const cap = new THREE.Mesh(capGeo, capMat);
+        cap.position.x = s * (seg.width * 0.5 + 0.52);
+        axle.add(cap);
+      }
+      built.group.add(axle);
+
+      const body = physics.addKinematicBox(
+        pivotX,
+        pivotY,
+        pivotZ,
+        seg.width * 0.5,
+        plankH * 0.5,
+        plankLen * 0.5,
+        0.85,
+        0.05,
+        { x: q.x, y: q.y, z: q.z, w: q.w }
+      );
+      built.seesaws.push({
+        body,
+        mesh: plankMesh,
+        pivotPos: new THREE.Vector3(pivotX, seg.mid.y, pivotZ),
+        yaw: seg.startYaw,
+        halfWidth: seg.width * 0.5,
+        halfLength: plankLen * 0.5,
+        angle: 0,
+        angVel: 0,
+        maxAngle: 0.28,
+        fwdX: f.x,
+        fwdZ: f.z,
+        rightX: r.x,
+        rightZ: r.z,
+      });
     } else if (seg.kind === 'ramp_up' || seg.kind === 'ramp_down' || seg.kind === 'steep_hill_up' || seg.kind === 'steep_hill_down') {
       const horizLen = seg.length;
       const slopeLen = Math.hypot(horizLen, seg.elevationDelta);
@@ -1262,17 +1450,27 @@ export function buildLevel(
       const r = rightDir(seg.startYaw);
       const f = forwardDir(seg.startYaw);
       const bankW = 3.2;
+      const bankT = 0.8;
       const bankAngle = 0.58;
       for (const s of [-1, 1]) {
-        const bankGeo = built.trackGeometry(new THREE.BoxGeometry(bankW, 0.72, seg.length));
+        const bankGeo = built.trackGeometry(new THREE.BoxGeometry(bankW, bankT, seg.length));
         const bankMesh = new THREE.Mesh(bankGeo, guardrailMat);
         bankMesh.receiveShadow = true;
         bankMesh.castShadow = true;
-        const euler = new THREE.Euler(0, seg.startYaw, -s * bankAngle, 'YXZ');
+        // Positive Z-roll on right wall (s = +1) tilts outer edge UP into a true U-shaped halfpipe!
+        const euler = new THREE.Euler(0, seg.startYaw, s * bankAngle, 'YXZ');
         const bq = new THREE.Quaternion().setFromEuler(euler);
-        const bx = seg.mid.x + r.x * s * (seg.width * 0.5 + bankW * 0.34);
-        const by = seg.mid.y + 0.72;
-        const bz = seg.mid.z + r.z * s * (seg.width * 0.5 + bankW * 0.34);
+        // Position inner-top corner flush (0.12 tucked inside deck edge) so ZERO gap exists underneath
+        const lat =
+          s *
+          (seg.width * 0.5 -
+            0.12 +
+            bankW * 0.5 * Math.cos(bankAngle) +
+            bankT * 0.5 * Math.sin(bankAngle));
+        const bx = seg.mid.x + r.x * lat;
+        const by =
+          seg.mid.y + bankW * 0.5 * Math.sin(bankAngle) - bankT * 0.5 * Math.cos(bankAngle);
+        const bz = seg.mid.z + r.z * lat;
         bankMesh.position.set(bx, by, bz);
         bankMesh.quaternion.copy(bq);
         built.group.add(bankMesh);
@@ -1282,8 +1480,8 @@ export function buildLevel(
           by,
           bz,
           bankW * 0.5,
-          0.36,
-          seg.length * 0.5,
+          bankT * 0.5,
+          seg.length * 0.5 + 0.08,
           { x: bq.x, y: bq.y, z: bq.z, w: bq.w },
           theme.friction,
           0.1
@@ -1349,6 +1547,111 @@ export function buildLevel(
           bridgeMatSet
         );
       }
+    } else if (seg.kind === 'sharp_corner') {
+      // Crisp 90° L-junction built from 3 flush, zero-overlap slabs + yellow corner chevron sign!
+      const fIn = forwardDir(seg.startYaw);
+      const fOut = forwardDir(seg.endYaw);
+      const cornerCenter = seg.samples[3] ?? seg.mid;
+      const w = seg.width;
+      const leadEndX = cornerCenter.x - fIn.x * (w * 0.5);
+      const leadEndZ = cornerCenter.z - fIn.z * (w * 0.5);
+      const leadLen = Math.max(0.5, Math.hypot(leadEndX - seg.start.x, leadEndZ - seg.start.z));
+      const exitStartX = cornerCenter.x + fOut.x * (w * 0.5);
+      const exitStartZ = cornerCenter.z + fOut.z * (w * 0.5);
+      const exitLen = Math.max(0.5, Math.hypot(seg.end.x - exitStartX, seg.end.z - exitStartZ));
+
+      // 1. Lead-in slab
+      addDeckSlab(
+        (seg.start.x + leadEndX) * 0.5,
+        seg.start.y,
+        (seg.start.z + leadEndZ) * 0.5,
+        w,
+        leadLen,
+        seg.thickness,
+        seg.startYaw,
+        0,
+        seg.guardrails
+      );
+      // 2. Square braking corner plaza (warm wood plank deck so players spot the turn instantly!)
+      addDeckSlab(
+        cornerCenter.x,
+        cornerCenter.y,
+        cornerCenter.z,
+        w,
+        w,
+        seg.thickness,
+        seg.startYaw,
+        0,
+        'none',
+        bridgeMatSet
+      );
+      // Protective outer guardrail on Easy so 3-year-old Jacob never overshoots the sharp corner!
+      if (definition.difficulty === 'easy') {
+        const farX = cornerCenter.x + fIn.x * (w * 0.5 - 0.22);
+        const farZ = cornerCenter.z + fIn.z * (w * 0.5 - 0.22);
+        const qIn = yawToQuat(seg.startYaw, 0);
+        const outerGeo = built.trackGeometry(new THREE.BoxGeometry(w, 0.9, 0.44));
+        const outerMesh = new THREE.Mesh(outerGeo, guardrailMat);
+        outerMesh.position.set(farX, cornerCenter.y + 0.45, farZ);
+        outerMesh.quaternion.copy(qIn);
+        built.group.add(outerMesh);
+        physics.addStaticBox(
+          farX,
+          cornerCenter.y + 0.45,
+          farZ,
+          w * 0.5,
+          0.45,
+          0.22,
+          { x: qIn.x, y: qIn.y, z: qIn.z, w: qIn.w },
+          0.28,
+          0.25
+        );
+      }
+      // 3. Exit slab
+      addDeckSlab(
+        (exitStartX + seg.end.x) * 0.5,
+        seg.end.y,
+        (exitStartZ + seg.end.z) * 0.5,
+        w,
+        exitLen,
+        seg.thickness,
+        seg.endYaw,
+        0,
+        seg.guardrails
+      );
+
+      // High-visibility yellow/dark warning chevron signpost facing oncoming traffic!
+      const signGroup = new THREE.Group();
+      const postGeo = built.trackGeometry(new THREE.CylinderGeometry(0.14, 0.16, 2.8, 8));
+      const postMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 }));
+      const lp = new THREE.Mesh(postGeo, postMat);
+      lp.position.set(-1.35, 1.4, 0);
+      const rp = new THREE.Mesh(postGeo, postMat);
+      rp.position.set(1.35, 1.4, 0);
+      const boardGeo = built.trackGeometry(new THREE.BoxGeometry(3.4, 1.3, 0.2));
+      const boardMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+      const board = new THREE.Mesh(boardGeo, boardMat);
+      board.position.set(0, 2.35, 0);
+      const arrowMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0x0f172a }));
+      const barGeo = built.trackGeometry(new THREE.BoxGeometry(0.95, 0.26, 0.26));
+      const cDir = seg.cornerDir ?? 1;
+      for (const bx of [-0.8, 0.15, 1.0]) {
+        const top = new THREE.Mesh(barGeo, arrowMat);
+        top.position.set(bx, 2.55, 0);
+        top.rotation.z = cDir * 0.65;
+        const bot = new THREE.Mesh(barGeo, arrowMat);
+        bot.position.set(bx, 2.15, 0);
+        bot.rotation.z = -cDir * 0.65;
+        signGroup.add(top, bot);
+      }
+      signGroup.add(lp, rp, board);
+      signGroup.position.set(
+        cornerCenter.x + fIn.x * (w * 0.5 + 0.85),
+        cornerCenter.y,
+        cornerCenter.z + fIn.z * (w * 0.5 + 0.85)
+      );
+      signGroup.rotation.y = seg.startYaw;
+      built.group.add(signGroup);
     } else if (seg.kind === 'bridge') {
       // Warm wooden plank bridge with suspension side rails
       addDeckSlab(
@@ -1492,6 +1795,19 @@ export function buildLevel(
   topArch.castShadow = true;
   fGroup.add(leftPillar, rightPillar, topArch);
 
+  // Festive colorful pennant flags draped along the finish arch!
+  const flagColors = [0xef4444, 0xfacc15, 0x22c55e, 0x38bdf8, 0xa855f7, 0xf97316];
+  const pennantGeo = built.trackGeometry(new THREE.ConeGeometry(0.42, 0.92, 4));
+  pennantGeo.rotateX(Math.PI);
+  for (let fi = 0; fi < 7; fi++) {
+    const fMat = built.trackMaterial(
+      new THREE.MeshBasicMaterial({ color: flagColors[fi % flagColors.length] })
+    );
+    const pen = new THREE.Mesh(pennantGeo, fMat);
+    pen.position.set(-3.0 + fi * 1.0, 5.45, 0.72);
+    fGroup.add(pen);
+  }
+
   const finR = rightDir(definition.finishYaw);
   const finQ = yawToQuat(definition.finishYaw, 0);
   for (const s of [-1, 1]) {
@@ -1510,13 +1826,12 @@ export function buildLevel(
 
   const finGoalStarGeo = built.trackGeometry(createStarGeometry(1.55));
   const finGoalStarMat = built.trackMaterial(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0xfde047,
       emissive: 0xf59e0b,
       emissiveIntensity: 0.72,
       metalness: 0.85,
       roughness: 0.14,
-      clearcoat: 1,
     })
   );
   const finStar = new THREE.Mesh(finGoalStarGeo, finGoalStarMat);
@@ -1543,13 +1858,12 @@ export function buildLevel(
   // Non-clipping finish ring (bottom edge at 2.95 - 2.45 - 0.24 = +0.26 above checkered plaza)
   const goalTrophyGeo = built.trackGeometry(new THREE.TorusGeometry(2.45, 0.24, 16, 40));
   const goalTrophyMat = built.trackMaterial(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0xfacc15,
       emissive: 0xea580c,
       emissiveIntensity: 0.55,
       metalness: 0.85,
       roughness: 0.18,
-      clearcoat: 0.85,
     })
   );
   const goalRing = new THREE.Mesh(goalTrophyGeo, goalTrophyMat);
@@ -1557,16 +1871,39 @@ export function buildLevel(
   fGroup.add(goalRing);
   built.group.add(fGroup);
 
-  // Collectible stars with soft glowing halo sprites
+  // Collectible stars (plus rare golden-rose Mega-Stars worth 5!)
+  const megaStarMat = built.trackMaterial(
+    new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: 0xf43f5e,
+      emissiveIntensity: 0.55,
+      metalness: 0.85,
+      roughness: 0.14,
+    })
+  );
+  const megaRingGeo = built.trackGeometry(new THREE.TorusGeometry(1.18, 0.09, 8, 22));
+  const megaRingMat = built.trackMaterial(
+    new THREE.MeshBasicMaterial({ color: 0xfde047 })
+  );
   for (let i = 0; i < definition.stars.length; i++) {
     const s = definition.stars[i];
+    const value = s.value ?? 1;
+    const isMega = value > 1;
     const sg = new THREE.Group();
-    const mesh = new THREE.Mesh(starGeo, starMat);
-    mesh.castShadow = true;
+    const mesh = new THREE.Mesh(starGeo, isMega ? megaStarMat : starMat);
+    mesh.castShadow = !lowPower;
+    if (isMega) {
+      mesh.scale.setScalar(1.55);
+      const orbit = new THREE.Mesh(megaRingGeo, megaRingMat);
+      orbit.rotation.x = Math.PI / 3;
+      sg.add(orbit);
+    }
     sg.add(mesh);
-    const halo = new THREE.Sprite(starGlowMat);
-    halo.scale.set(2.05, 2.05, 1);
-    sg.add(halo);
+    if (!lowPower || isMega) {
+      const halo = new THREE.Sprite(starGlowMat);
+      halo.scale.set(isMega ? 3.2 : 2.05, isMega ? 3.2 : 2.05, 1);
+      sg.add(halo);
+    }
     sg.position.set(s.position.x, s.position.y, s.position.z);
     built.group.add(sg);
     built.stars.push({
@@ -1575,6 +1912,7 @@ export function buildLevel(
       basePos: new THREE.Vector3(s.position.x, s.position.y, s.position.z),
       collected: false,
       phase: i * 0.65,
+      value,
     });
   }
 
@@ -1616,7 +1954,7 @@ export function buildLevel(
     });
   }
 
-  buildThemeScenery(built, textures);
+  buildThemeScenery(built, textures, lowPower);
   built.buildSamples();
   return built;
 }
@@ -1693,13 +2031,12 @@ function buildObstacle(
   } else if (obs.kind === 'sky_ring') {
     const ringGeo = built.trackGeometry(new THREE.TorusGeometry(2.15, 0.22, 14, 36));
     const ringMat = built.trackMaterial(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0xfde047,
         emissive: 0xf59e0b,
         emissiveIntensity: 0.72,
-        metalness: 0.8,
-        roughness: 0.15,
-        clearcoat: 1,
+        metalness: 0.82,
+        roughness: 0.16,
       })
     );
     const mesh = new THREE.Mesh(ringGeo, ringMat);
@@ -1741,21 +2078,21 @@ function buildObstacle(
     const bGeo = built.trackGeometry(new THREE.CylinderGeometry(0.75, 0.88, 1.25, 24));
     const capGeo = built.trackGeometry(new THREE.SphereGeometry(0.84, 24, 16));
     const bMat = built.trackMaterial(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0xf43f5e,
         emissive: 0x9f1239,
         emissiveIntensity: 0.28,
-        roughness: 0.2,
-        clearcoat: 0.85,
+        roughness: 0.22,
+        metalness: 0.18,
       })
     );
     const capMat = built.trackMaterial(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0xfde047,
         emissive: 0xf59e0b,
         emissiveIntensity: 0.35,
-        roughness: 0.18,
-        clearcoat: 0.9,
+        roughness: 0.2,
+        metalness: 0.2,
       })
     );
     const g = new THREE.Group();
@@ -1841,16 +2178,124 @@ function buildObstacle(
         mesh.quaternion.set(st.qx!, st.qy!, st.qz!, st.qw!);
       },
     });
+  } else if (obs.kind === 'stomper') {
+    // Telegraphing vertical slamming piston with warning ring & safe wide gantry pillars!
+    const rad = Math.max(0.95, obs.width * 0.45);
+    const pistonH = 2.6;
+    const baseY = obs.position.y;
+    const frameHalfSpan = Math.max(obs.range * 0.5 + 1.25, rad + 1.8);
+    const topY = 6.2;
+
+    const frameMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.45, roughness: 0.38 })
+    );
+    const g = new THREE.Group();
+    g.position.set(obs.position.x, baseY, obs.position.z);
+    g.rotation.y = obs.yaw;
+    const pillarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.32, topY + 0.8, 10));
+    const beamGeo = built.trackGeometry(new THREE.BoxGeometry(frameHalfSpan * 2 + 0.6, 0.44, 0.48));
+    const lp = new THREE.Mesh(pillarGeo, frameMat);
+    lp.position.set(-frameHalfSpan, (topY - 0.8) * 0.5, 0);
+    const rp = new THREE.Mesh(pillarGeo, frameMat);
+    rp.position.set(frameHalfSpan, (topY - 0.8) * 0.5, 0);
+    const beam = new THREE.Mesh(beamGeo, frameMat);
+    beam.position.set(0, topY, 0);
+    g.add(lp, rp, beam);
+    built.group.add(g);
+
+    for (const s of [-1, 1]) {
+      physics.addStaticCylinder(
+        obs.position.x + r.x * s * frameHalfSpan,
+        baseY + (topY - 0.8) * 0.5,
+        obs.position.z + r.z * s * frameHalfSpan,
+        (topY + 0.8) * 0.5,
+        0.32,
+        0.3,
+        0.3
+      );
+    }
+
+    // Flat red warning target ring on deck under the piston
+    const warnGeo = built.trackGeometry(new THREE.RingGeometry(rad * 0.85, rad * 1.12, 24));
+    warnGeo.rotateX(-Math.PI / 2);
+    const warnMat = built.trackMaterial(
+      new THREE.MeshBasicMaterial({
+        color: 0xef4444,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+      })
+    );
+    const warnRing = new THREE.Mesh(warnGeo, warnMat);
+    warnRing.position.set(obs.position.x, baseY + 0.04, obs.position.z);
+    built.group.add(warnRing);
+
+    const pistonGeo = built.trackGeometry(new THREE.CylinderGeometry(rad, rad * 1.04, pistonH, 16));
+    const pistonMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        emissive: 0x7f1d1d,
+        emissiveIntensity: 0.28,
+        roughness: 0.3,
+        metalness: 0.25,
+      })
+    );
+    const piston = new THREE.Mesh(pistonGeo, pistonMat);
+    const stripeGeo = built.trackGeometry(new THREE.CylinderGeometry(rad * 1.05, rad * 1.05, 0.34, 16));
+    const stripeMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
+    const botStripe = new THREE.Mesh(stripeGeo, stripeMat);
+    botStripe.position.y = -pistonH * 0.5 + 0.2;
+    const midStripe = new THREE.Mesh(stripeGeo, stripeMat);
+    piston.add(botStripe, midStripe);
+    piston.castShadow = true;
+    built.group.add(piston);
+
+    const getStomperY = (t: number) => {
+      const u = (((t * obs.speed * 0.45 + obs.phase) % 1) + 1) % 1;
+      const highY = baseY + 4.4;
+      const lowY = baseY + pistonH * 0.5 + 0.02;
+      if (u < 0.48) return highY;
+      if (u < 0.58) {
+        const k = (u - 0.48) / 0.1;
+        return highY + (lowY - highY) * (k * k);
+      }
+      if (u < 0.78) return lowY;
+      const k = (u - 0.78) / 0.22;
+      return lowY + (highY - lowY) * (1 - (1 - k) * (1 - k));
+    };
+
+    physics.addKinematicBox(
+      obs.position.x,
+      baseY + 4.4,
+      obs.position.z,
+      rad * 0.88,
+      pistonH * 0.5,
+      rad * 0.88,
+      0.3,
+      0.45,
+      undefined,
+      (t) => ({ x: obs.position.x, y: getStomperY(t), z: obs.position.z })
+    );
+
+    built.kinematicVisuals.push({
+      mesh: piston,
+      update: (t: number) => {
+        const py = getStomperY(t);
+        piston.position.set(obs.position.x, py, obs.position.z);
+        const dropFrac = Math.max(0, Math.min(1, 1 - (py - (baseY + pistonH * 0.5)) / 3.1));
+        warnMat.opacity = 0.28 + dropFrac * 0.62;
+      },
+    });
   } else if (obs.kind === 'sweeper') {
     const beamLen = obs.width;
     const geo = built.trackGeometry(new THREE.BoxGeometry(beamLen, 0.65, 0.65));
     const mat = built.trackMaterial(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0xef4444,
         emissive: 0x991b1b,
         emissiveIntensity: 0.32,
-        roughness: 0.25,
-        clearcoat: 0.7,
+        roughness: 0.26,
+        metalness: 0.18,
       })
     );
     const mesh = new THREE.Mesh(geo, mat);
@@ -1882,12 +2327,12 @@ function buildObstacle(
   } else if (obs.kind === 'pusher_wall') {
     const geo = built.trackGeometry(new THREE.BoxGeometry(obs.width, 1.75, 1.3));
     const mat = built.trackMaterial(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0xf97316,
         emissive: 0x7c2d12,
         emissiveIntensity: 0.25,
         roughness: 0.3,
-        clearcoat: 0.65,
+        metalness: 0.15,
       })
     );
     const mesh = new THREE.Mesh(geo, mat);
@@ -2026,12 +2471,12 @@ function buildObstacle(
     const doorW = obs.width * 0.42;
     const geo = built.trackGeometry(new THREE.BoxGeometry(doorW, 1.9, 1.0));
     const mat = built.trackMaterial(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0xa855f7,
         emissive: 0x6b21a8,
         emissiveIntensity: 0.35,
         roughness: 0.25,
-        clearcoat: 0.75,
+        metalness: 0.2,
       })
     );
     const q = yawToQuat(obs.yaw, 0);
@@ -2098,7 +2543,7 @@ function buildObstacle(
     const blades = new THREE.Group();
     const bladeGeo = built.trackGeometry(new THREE.BoxGeometry(0.62, 1.75, 0.14));
     const bladeMat = built.trackMaterial(
-      new THREE.MeshPhysicalMaterial({ color: 0x22d3ee, emissive: 0x0891b2, emissiveIntensity: 0.35, clearcoat: 0.8 })
+      new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0891b2, emissiveIntensity: 0.35, roughness: 0.2, metalness: 0.25 })
     );
     for (let bi = 0; bi < 4; bi++) {
       const a = (bi * Math.PI) / 2;
@@ -2424,23 +2869,53 @@ function createTurret(built: BuiltLevel): THREE.Group {
   return g;
 }
 
-function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void {
+function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPower = false): void {
   const theme = getThemeConfig(built.definition.theme);
   const segs = built.definition.segments;
-  // Compute TRUE 2D bounding box across all winding segments (handles 90° & 180° turns cleanly!)
+  // Compute TRUE 2D radial extent & vertical bounds across ALL winding segments (handles 90° & 180° turns cleanly!)
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  let minTrackY = Infinity, maxTrackY = -Infinity;
   for (const s of segs) {
     for (const pt of s.samples) {
       if (pt.x < minX) minX = pt.x;
       if (pt.x > maxX) maxX = pt.x;
       if (pt.z < minZ) minZ = pt.z;
       if (pt.z > maxZ) maxZ = pt.z;
+      if (pt.y < minTrackY) minTrackY = pt.y;
+      if (pt.y > maxTrackY) maxTrackY = pt.y;
     }
   }
   const centerX = (minX + maxX) * 0.5;
   const centerZ = (minZ + maxZ) * 0.5;
-  const maxHalfExtent = Math.max(60, (maxX - minX) * 0.5, (maxZ - minZ) * 0.5);
-  const horizonDist = maxHalfExtent + 95;
+  let maxTrackRadius = 60;
+  for (const s of segs) {
+    for (const pt of s.samples) {
+      const d = Math.hypot(pt.x - centerX, pt.z - centerZ) + s.width * 0.5;
+      if (d > maxTrackRadius) maxTrackRadius = d;
+    }
+  }
+  const horizonDist = maxTrackRadius + 82;
+
+  const isClearOfTrack = (
+    x: number,
+    y: number,
+    z: number,
+    horizRadius: number,
+    vertMargin = 16
+  ): boolean => {
+    for (const seg of segs) {
+      const minD = horizRadius + seg.width * 0.5 + 4.5;
+      const minDSq = minD * minD;
+      for (const pt of seg.samples) {
+        if (Math.abs(pt.y - y) < vertMargin) {
+          const dx = pt.x - x;
+          const dz = pt.z - z;
+          if (dx * dx + dz * dz < minDSq) return false;
+        }
+      }
+    }
+    return true;
+  };
 
   // === 1. LIVING 360° HORIZON BACKGROUND ===
   if (built.definition.theme === 'grass' || built.definition.theme === 'waterpark' || built.definition.theme === 'ice') {
@@ -2470,12 +2945,17 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void 
 
     for (let i = 0; i < ringCount; i++) {
       const a = (i / ringCount) * Math.PI * 2;
-      const dist = horizonDist + (i % 3) * 18;
+      let dist = horizonDist + (i % 3) * 20;
       const hScale = 0.72 + ((i * 7) % 5) * 0.16;
       const sx = 1.1 + (i % 2) * 0.35;
-      const mx = centerX + Math.cos(a) * dist;
-      const my = -28 + hScale * 14;
-      const mz = centerZ + Math.sin(a) * dist;
+      let mx = centerX + Math.cos(a) * dist;
+      const my = minTrackY - 24 + hScale * 14;
+      let mz = centerZ + Math.sin(a) * dist;
+      if (!isClearOfTrack(mx, my + 20, mz, 52, 120)) {
+        dist += 50;
+        mx = centerX + Math.cos(a) * dist;
+        mz = centerZ + Math.sin(a) * dist;
+      }
       tmpM.compose(tmpP.set(mx, my, mz), tmpQ, tmpS.set(sx, hScale, 1.1));
       mtnBodies.setMatrixAt(i, tmpM);
       if (built.definition.theme === 'ice' || i % 2 === 0) {
@@ -2522,14 +3002,14 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void 
       })
     );
     const rainbow = new THREE.Mesh(rbGeo, rbMat);
-    rainbow.position.set(centerX + 8, -12, centerZ - 125);
+    rainbow.position.set(centerX + 8, maxTrackY - 12, centerZ - (maxTrackRadius + 75));
     built.group.add(rainbow);
 
     // Glowing Sun disc high in the sky
     const sunGeo = built.trackGeometry(new THREE.SphereGeometry(12, 24, 18));
     const sunMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfef08a }));
     const sun = new THREE.Mesh(sunGeo, sunMat);
-    sun.position.set(centerX - 65, 58, centerZ - 145);
+    sun.position.set(centerX - 65, maxTrackY + 58, centerZ - (maxTrackRadius + 95));
     built.group.add(sun);
     const haloMat = built.trackMaterial(
       new THREE.SpriteMaterial({
@@ -2579,13 +3059,14 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void 
       new THREE.MeshBasicMaterial({ color: 0xdbeafe, transparent: true, opacity: 0.72 })
     );
     const sea = new THREE.Mesh(seaGeo, seaMat);
-    sea.position.set(centerX, -32, centerZ);
+    sea.position.set(centerX, minTrackY - 30, centerZ);
     built.group.add(sea);
   }
 
   // Shimmering animated Aurora Borealis ribbons in Ice world!
   if (built.definition.theme === 'ice') {
-    const auroraGeo = built.trackGeometry(new THREE.CylinderGeometry(120, 120, 38, 40, 1, true, Math.PI * 0.65, Math.PI * 0.7));
+    const auroraRad = Math.max(120, maxTrackRadius + 55);
+    const auroraGeo = built.trackGeometry(new THREE.CylinderGeometry(auroraRad, auroraRad, 38, 40, 1, true, Math.PI * 0.65, Math.PI * 0.7));
     const auroraMat = built.trackMaterial(
       new THREE.MeshBasicMaterial({
         map: textures.auroraTexture,
@@ -2597,63 +3078,91 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void 
       })
     );
     const aurora = new THREE.Mesh(auroraGeo, auroraMat);
-    aurora.position.set(centerX, 38, centerZ);
+    aurora.position.set(centerX, maxTrackY + 38, centerZ);
     built.group.add(aurora);
   }
 
   if (theme.hasLavaLake) {
-    const lavaGeo = built.trackGeometry(new THREE.PlaneGeometry(380, 380));
+    const lavaGeo = built.trackGeometry(new THREE.PlaneGeometry(460, 460));
     lavaGeo.rotateX(-Math.PI / 2);
     const lavaMat = built.trackMaterial(new THREE.MeshBasicMaterial({ map: textures.lavaLakeTexture }));
     const lava = new THREE.Mesh(lavaGeo, lavaMat);
-    lava.position.set(centerX, -22, centerZ);
+    lava.position.set(centerX, minTrackY - 22, centerZ);
     built.group.add(lava);
 
     const spireGeo = built.trackGeometry(new THREE.ConeGeometry(16, 48, 14));
     const spireMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.9 }));
     const craterMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xf97316 }));
     const craterGeo = built.trackGeometry(new THREE.SphereGeometry(4.2, 12, 10));
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const g = new THREE.Group();
-      const cone = new THREE.Mesh(spireGeo, spireMat);
-      const glow = new THREE.Mesh(craterGeo, craterMat);
-      glow.position.y = 22;
-      g.add(cone, glow);
-      g.position.set(centerX + Math.cos(a) * 125, -4, centerZ + Math.sin(a) * 125);
-      g.scale.setScalar(0.85 + (i % 3) * 0.35);
-      built.group.add(g);
+    const spireCount = 12;
+    const spireDist = Math.max(125, maxTrackRadius + 56);
+    const spireInst = new THREE.InstancedMesh(spireGeo, spireMat, spireCount);
+    const craterInst = new THREE.InstancedMesh(craterGeo, craterMat, spireCount);
+    const tmpM = new THREE.Matrix4();
+    const tmpP = new THREE.Vector3();
+    const tmpQ = new THREE.Quaternion();
+    const tmpS = new THREE.Vector3();
+    for (let i = 0; i < spireCount; i++) {
+      const a = (i / spireCount) * Math.PI * 2;
+      const sc = 0.85 + (i % 3) * 0.35;
+      const sx = centerX + Math.cos(a) * spireDist;
+      const sz = centerZ + Math.sin(a) * spireDist;
+      const sy = minTrackY - 4;
+      tmpM.compose(tmpP.set(sx, sy, sz), tmpQ, tmpS.setScalar(sc));
+      spireInst.setMatrixAt(i, tmpM);
+      tmpM.compose(tmpP.set(sx, sy + 22 * sc, sz), tmpQ, tmpS.setScalar(sc));
+      craterInst.setMatrixAt(i, tmpM);
     }
+    spireInst.instanceMatrix.needsUpdate = true;
+    craterInst.instanceMatrix.needsUpdate = true;
+    built.group.add(spireInst, craterInst);
   }
 
   if (theme.hasWater) {
-    const waterGeo = built.trackGeometry(new THREE.PlaneGeometry(420, 420));
+    const waterY = minTrackY - 18;
+    const waterGeo = built.trackGeometry(new THREE.PlaneGeometry(460, 460));
     waterGeo.rotateX(-Math.PI / 2);
     const waterMat = built.trackMaterial(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0x06b6d4,
-        roughness: 0.08,
-        metalness: 0.15,
-        clearcoat: 1,
+        roughness: 0.14,
+        metalness: 0.22,
         transparent: true,
         opacity: 0.88,
       })
     );
     const water = new THREE.Mesh(waterGeo, waterMat);
-    water.position.set(centerX, -18, centerZ);
+    water.position.set(centerX, waterY, centerZ);
     built.group.add(water);
 
     const bbGeo = built.trackGeometry(new THREE.SphereGeometry(3.8, 22, 18));
     const bbMat = built.trackMaterial(
-      new THREE.MeshPhysicalMaterial({ map: textures.beachBallTexture, roughness: 0.18, clearcoat: 0.9 })
+      new THREE.MeshStandardMaterial({ map: textures.beachBallTexture, roughness: 0.2, metalness: 0.12 })
     );
     for (let i = 0; i < 6; i++) {
       const ball = new THREE.Mesh(bbGeo, bbMat);
       const side = i % 2 === 0 ? -1 : 1;
-      const by = -14 + (i % 2) * 0.8;
-      ball.position.set(centerX + side * (22 + (i % 3) * 12), by, 4 - i * 28);
+      const by = waterY + 4 + (i % 2) * 0.8;
+      ball.position.set(centerX + side * (22 + (i % 3) * 12), by, centerZ + 40 - i * 28);
       built.group.add(ball);
       built.animatedProps.push({ obj: ball, baseY: by, phase: i * 1.4, speed: 1.4, spinY: 0.35 });
+    }
+
+    // Colorful inflatable pool rings bobbing on the water!
+    const floatColors = [0xf43f5e, 0xfacc15, 0xa855f7, 0x4ade80];
+    const floatGeo = built.trackGeometry(new THREE.TorusGeometry(3.2, 0.95, 10, 22));
+    floatGeo.rotateX(Math.PI / 2);
+    const floatCount = lowPower ? 2 : 4;
+    for (let i = 0; i < floatCount; i++) {
+      const floatMat = built.trackMaterial(
+        new THREE.MeshStandardMaterial({ color: floatColors[i % floatColors.length], roughness: 0.3 })
+      );
+      const ring = new THREE.Mesh(floatGeo, floatMat);
+      const side = i % 2 === 0 ? 1 : -1;
+      const fy = waterY + 0.7;
+      ring.position.set(centerX + side * (16 + i * 9), fy, centerZ + 28 - i * 24);
+      built.group.add(ring);
+      built.animatedProps.push({ obj: ring, baseY: fy, phase: i * 1.8, speed: 1.25, bobAmp: 0.4, spinY: 0.2 });
     }
   }
 
@@ -2691,8 +3200,14 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void 
         r.rotation.x = Math.PI / 2.3;
         g.add(r);
       }
-      const py = 12 + i * 5;
-      g.position.set(centerX + (i % 2 === 0 ? -48 - i * 9 : 50 + i * 8), py, centerZ - 48 + i * 30);
+      const py = maxTrackY + 12 + i * 5;
+      let px = centerX + (i % 2 === 0 ? -maxTrackRadius - 24 - i * 6 : maxTrackRadius + 24 + i * 6);
+      const pz = centerZ - 48 + i * 30;
+      if (!isClearOfTrack(px, py, pz, radius + 10, 24)) {
+        const dir = px >= centerX ? 1 : -1;
+        px += dir * 32;
+      }
+      g.position.set(px, py, pz);
       built.group.add(g);
       built.animatedProps.push({ obj: g, baseY: py, phase: i, speed: 0.6, spinY: 0.12 });
     }
@@ -2718,9 +3233,16 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void 
     let idx = 0;
     for (let i = 0; i < cloudCount; i++) {
       const side = i % 2 === 0 ? -1 : 1;
-      const cx = centerX + side * (26 + ((i * 19) % 44));
-      const cy = 14 + ((i * 7) % 16);
-      const cz = 18 - i * 18;
+      let cx = centerX + side * (32 + ((i * 19) % 44));
+      const cy = maxTrackY + 14 + ((i * 7) % 16);
+      let cz = centerZ + 80 - i * 18;
+      if (!isClearOfTrack(cx, cy, cz, 12, 14)) {
+        const dx = cx - centerX;
+        const dz = cz - centerZ;
+        const len = Math.max(1, Math.hypot(dx, dz));
+        cx += (dx / len) * 28;
+        cz += (dz / len) * 28;
+      }
       const sx = 1.15 + (i % 2) * 0.35;
       const sy = 0.74;
       const sz = 0.92;
@@ -2741,19 +3263,25 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void 
   if (built.definition.theme === 'grass' || built.definition.theme === 'waterpark') {
     const balloonGeo = built.trackGeometry(createBalloonGeometry());
     const balloonMat = built.trackMaterial(
-      new THREE.MeshPhysicalMaterial({ map: textures.balloonTexture, roughness: 0.32, clearcoat: 0.55 })
+      new THREE.MeshStandardMaterial({ map: textures.balloonTexture, roughness: 0.34, metalness: 0.08 })
     );
     const basketGeo = built.trackGeometry(new THREE.BoxGeometry(1.15, 1.0, 1.15));
     const basketMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.8 }));
     for (let i = 0; i < 5; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      let bx = centerX + side * (36 + (i % 3) * 14);
+      const by = maxTrackY + 14 + (i % 3) * 5;
+      const bz = centerZ + 40 - i * 28;
+      if (!isClearOfTrack(bx, by, bz, 9, 14)) {
+        bx += side * 22;
+        if (!isClearOfTrack(bx, by, bz, 9, 14)) continue;
+      }
       const bg = new THREE.Group();
       bg.add(new THREE.Mesh(balloonGeo, balloonMat));
       const basket = new THREE.Mesh(basketGeo, basketMat);
       basket.position.y = -4.9;
       bg.add(basket);
-      const side = i % 2 === 0 ? -1 : 1;
-      const by = 14 + (i % 3) * 5;
-      bg.position.set(centerX + side * (36 + (i % 3) * 14), by, -16 - i * 28);
+      bg.position.set(bx, by, bz);
       bg.scale.setScalar(0.88 + (i % 2) * 0.28);
       built.group.add(bg);
       built.animatedProps.push({ obj: bg, baseY: by, phase: i * 1.3, speed: 0.7, bobAmp: 1.4, spinY: 0.08 });
@@ -2810,17 +3338,37 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void 
       })
     );
     const appleMat = built.trackMaterial(
-      new THREE.MeshPhysicalMaterial({ color: 0xef4444, roughness: 0.2, clearcoat: 0.9 })
+      new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.22, metalness: 0.1 })
     );
 
     for (let i = 1; i < segs.length - 1; i += 2) {
       const s = segs[i];
-      const side = i % 4 === 1 ? -1 : 1;
+      const baseSide = i % 4 === 1 ? -1 : 1;
       const r = rightDir(s.startYaw);
-      const dist = s.width * 0.5 + 13 + (i % 3) * 5;
-      const px = s.mid.x + r.x * side * dist;
-      const pz = s.mid.z + r.z * side * dist;
+      const baseDist = s.width * 0.5 + 14 + (i % 3) * 5;
       const py = s.mid.y - 4.5;
+
+      // Test against ALL segments so islands/trees/windmills/turrets NEVER clip into winding turns!
+      let placedX: number | null = null;
+      let placedZ: number | null = null;
+      const attempts: Array<[number, number]> = [
+        [baseSide, baseDist],
+        [-baseSide, baseDist],
+        [baseSide, baseDist + 12],
+        [-baseSide, baseDist + 12],
+      ];
+      for (const [trySide, tryDist] of attempts) {
+        const tx = s.mid.x + r.x * trySide * tryDist;
+        const tz = s.mid.z + r.z * trySide * tryDist;
+        if (isClearOfTrack(tx, py + 4, tz, 10.5, 16)) {
+          placedX = tx;
+          placedZ = tz;
+          break;
+        }
+      }
+      if (placedX === null || placedZ === null) continue;
+      const px = placedX;
+      const pz = placedZ;
 
       const island = new THREE.Group();
       island.add(new THREE.Mesh(capGeo, capMat), new THREE.Mesh(botGeo, botMat));
