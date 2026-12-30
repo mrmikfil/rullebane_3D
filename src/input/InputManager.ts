@@ -64,6 +64,7 @@ export class InputManager {
 
   private boundKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
   private boundKeyUp = (e: KeyboardEvent) => this.handleKeyUp(e);
+  private boundBlur = () => this.keys.clear();
   private boundGamepadConnected = (e: GamepadEvent) => this.handleGamepadConnected(e);
   private boundGamepadDisconnected = (e: GamepadEvent) => this.handleGamepadDisconnected(e);
   private boundPointerDownGlobal = (e: PointerEvent) => this.handleGlobalPointer(e);
@@ -77,6 +78,7 @@ export class InputManager {
   constructor() {
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
+    window.addEventListener('blur', this.boundBlur);
     window.addEventListener('gamepadconnected', this.boundGamepadConnected);
     window.addEventListener('gamepaddisconnected', this.boundGamepadDisconnected);
     window.addEventListener('pointerdown', this.boundPointerDownGlobal, { passive: true });
@@ -434,6 +436,7 @@ export class InputManager {
   public dispose(): void {
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
+    window.removeEventListener('blur', this.boundBlur);
     window.removeEventListener('gamepadconnected', this.boundGamepadConnected);
     window.removeEventListener('gamepaddisconnected', this.boundGamepadDisconnected);
     window.removeEventListener('pointerdown', this.boundPointerDownGlobal);

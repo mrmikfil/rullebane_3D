@@ -39,6 +39,8 @@ export class BallController {
   private assistJumpCooldown = 0;
   private wasGrounded = false;
   private prevVelY = 0;
+  private squashY = 1;
+  private squashVelY = 0;
 
   private activePowerups = new Map<PowerupType, number>();
 
@@ -52,9 +54,9 @@ export class BallController {
   private readonly tmpDir = new THREE.Vector3();
 
   constructor(material: THREE.Material, shadowTexture: THREE.Texture) {
-    const geo = new THREE.SphereGeometry(this.baseRadius, 32, 24);
+    const geo = new THREE.SphereGeometry(this.baseRadius, 40, 32);
     this.mesh = new THREE.Mesh(geo, material);
-    this.mesh.castShadow = false;
+    this.mesh.castShadow = true;
     this.mesh.receiveShadow = false;
 
     const shadowGeo = new THREE.PlaneGeometry(1.75, 1.75);
@@ -131,6 +133,8 @@ export class BallController {
     this.wasGrounded = false;
     this.speed = 0;
     this.horizontalSpeed = 0;
+    this.squashY = 1;
+    this.squashVelY = 0;
   }
 
   public setAssistJump(enabled: boolean): void {
@@ -194,13 +198,15 @@ export class BallController {
 
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
-    this.jumpCooldown = 0.12;
+    this.jumpCooldown = 0.1;
     this.boostTimer = 0;
     this.respawnGraceTimer = 1.1;
     this.speed = 0;
     this.horizontalSpeed = 0;
     this.isGrounded = false;
     this.wasGrounded = false;
+    this.squashY = 1;
+    this.squashVelY = 0;
   }
 
   public applyJumpPadImpulse(strength: number): void {
@@ -209,6 +215,12 @@ export class BallController {
     this.isGrounded = false;
     this.coyoteTimer = 0;
     this.jumpCooldown = 0.25;
+    this.squashY = 1.32;
+    this.squashVelY = 0;
+  }
+
+  public isBoosting(): boolean {
+    return this.boostTimer > 0;
   }
 
   public applyBoost(dirX: number, dirZ: number, speed: number): void {
@@ -266,27 +278,46 @@ export class BallController {
     if (this.jumpCooldown > 0) this.jumpCooldown -= dt;
     if (this.assistJumpCooldown > 0) this.assistJumpCooldown -= dt;
 
-    // Ground detection via downward raycast
-    const hit = physics.raycastDown(t.x, t.y, t.z, this.currentRadius + 0.24, this.collider);
+    // 5-point foot probe ground detection so edges before gaps & steep ramps always count as grounded
+    const probeOffset = this.currentRadius * 0.55;
+    const probeMaxDist = this.currentRadius + 0.34;
+    const probeTouchDist = this.currentRadius + 0.28;
+    const offsets: ReadonlyArray<[number, number]> = [
+      [0, 0],
+      [probeOffset, 0],
+      [-probeOffset, 0],
+      [0, probeOffset],
+      [0, -probeOffset],
+    ];
+    let groundHit = false;
+    for (const [ox, oz] of offsets) {
+      const h = physics.raycastDown(t.x + ox, t.y, t.z + oz, probeMaxDist, this.collider);
+      if (h !== null && h.distance <= probeTouchDist) {
+        groundHit = true;
+        break;
+      }
+    }
     this.wasGrounded = this.isGrounded;
-    this.isGrounded = hit !== null && hit.distance <= this.currentRadius + 0.16;
+    this.isGrounded = groundHit;
 
     const vel = this.body.linvel();
     if (!this.wasGrounded && this.isGrounded && this.prevVelY < -3.5) {
       events.landed = true;
       events.landImpact = Math.min(1, Math.abs(this.prevVelY) / 18);
+      this.squashY = Math.max(0.7, 1 - events.landImpact * 0.28);
+      this.squashVelY = 0;
     }
     this.prevVelY = vel.y;
 
-    // Coyote time & jump buffering (0.15s each)
+    // Generous Coyote Time & Jump Buffering (0.22s each)
     if (this.isGrounded) {
-      this.coyoteTimer = 0.15;
+      this.coyoteTimer = 0.22;
     } else {
       this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
     }
 
     if (jumpJustPressed) {
-      this.jumpBufferTimer = 0.15;
+      this.jumpBufferTimer = 0.22;
     } else {
       this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     }
@@ -403,12 +434,16 @@ export class BallController {
     const superMul = this.hasPowerup('superjump') ? 1.32 : 1;
     // Scale jump impulse slightly for lower space gravity so jumps feel lofty & controlled
     const gScale = Math.sqrt(Math.max(0.55, gravityScale));
-    const jumpSpeed = 11.4 * gScale * superMul * multiplier;
-    this.body.setLinvel({ x: vel.x, y: jumpSpeed, z: vel.z }, true);
+    const jumpSpeed = 11.6 * gScale * superMul * multiplier;
+    // Always launch cleanly upward even if slightly descending off a lip
+    const nextVy = Math.min(jumpSpeed * 1.25, Math.max(jumpSpeed, vel.y + jumpSpeed * 0.35));
+    this.body.setLinvel({ x: vel.x, y: nextVy, z: vel.z }, true);
     this.isGrounded = false;
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
     this.jumpCooldown = 0.16;
+    this.squashY = 1.26;
+    this.squashVelY = 0;
   }
 
   public postPhysicsStep(nearestTrackY: number): { fell: boolean } {
@@ -430,10 +465,20 @@ export class BallController {
     this.mesh.position.lerpVectors(this.prevPos, this.currPos, alpha);
     this.mesh.quaternion.slerpQuaternions(this.prevQuat, this.currQuat, alpha);
 
-    // Smooth visual scale transition (giant powerup)
+    // Smooth visual scale transition (giant powerup + spring squash-and-stretch)
     const targetScale = this.currentRadius / this.baseRadius;
-    const curScale = this.mesh.scale.x;
-    this.mesh.scale.setScalar(curScale + (targetScale - curScale) * 0.2);
+    const springK = 140;
+    const damp = 14;
+    this.squashVelY += ((1 - this.squashY) * springK - this.squashVelY * damp) * (1 / 60);
+    this.squashY = Math.max(0.68, Math.min(1.38, this.squashY + this.squashVelY * (1 / 60)));
+    const invSqrtY = 1 / Math.sqrt(this.squashY);
+    const curBase = this.mesh.scale.y / Math.max(0.5, this.squashY);
+    const smoothBase = curBase + (targetScale - curBase) * 0.2;
+    this.mesh.scale.set(
+      smoothBase * invSqrtY,
+      smoothBase * this.squashY,
+      smoothBase * invSqrtY
+    );
 
     // Raycast drop-shadow directly beneath interpolated ball
     const p = this.mesh.position;

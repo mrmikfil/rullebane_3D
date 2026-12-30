@@ -29,8 +29,9 @@ export class Game {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
-  private readonly ambientLight: THREE.AmbientLight;
+  private readonly hemiLight: THREE.HemisphereLight;
   private readonly sunLight: THREE.DirectionalLight;
+  private readonly rimLight: THREE.DirectionalLight;
 
   private readonly textures: TextureGenerator;
   private readonly particles: ParticleSystem;
@@ -62,6 +63,7 @@ export class Game {
   private lastCheckpointYaw = 0;
   private ballHasMoved = false;
   private resetCooldown = 0;
+  private pendingJump = false;
 
   private passAndPlay: PassAndPlayState | null = null;
 
@@ -74,16 +76,36 @@ export class Game {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.2, 420);
 
-    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
-    this.sunLight = new THREE.DirectionalLight(0xfff7d6, 1.1);
-    this.sunLight.position.set(25, 45, 22);
-    this.scene.add(this.ambientLight, this.sunLight);
-
     this.textures = new TextureGenerator();
+    this.scene.environment = this.textures.createEnvironmentMap(this.renderer);
+
+    this.hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x3b5249, 0.92);
+    this.sunLight = new THREE.DirectionalLight(0xfff7d6, 1.55);
+    this.sunLight.position.set(22, 38, 18);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 2;
+    this.sunLight.shadow.camera.far = 110;
+    const sc = 26;
+    this.sunLight.shadow.camera.left = -sc;
+    this.sunLight.shadow.camera.right = sc;
+    this.sunLight.shadow.camera.top = sc;
+    this.sunLight.shadow.camera.bottom = -sc;
+    this.sunLight.shadow.bias = -0.0008;
+
+    this.rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.55);
+    this.rimLight.position.set(-20, 14, -22);
+    this.scene.add(this.hemiLight, this.sunLight, this.sunLight.target, this.rimLight);
+
     this.particles = new ParticleSystem();
     this.scene.add(this.particles.mesh);
 
@@ -271,10 +293,10 @@ export class Game {
     const cfg = getThemeConfig(themeId);
     this.scene.background = this.textures.getSkyTexture(themeId);
     this.scene.fog = new THREE.Fog(cfg.fogColor, cfg.fogNear, cfg.fogFar);
-    this.ambientLight.color.setHex(cfg.ambientColor);
-    this.ambientLight.intensity = cfg.ambientIntensity;
+    this.hemiLight.color.setHex(cfg.ambientColor);
+    this.hemiLight.intensity = cfg.ambientIntensity * 0.78;
     this.sunLight.color.setHex(cfg.sunColor);
-    this.sunLight.intensity = cfg.sunIntensity;
+    this.sunLight.intensity = cfg.sunIntensity * 1.18;
   }
 
   private disposeCurrentLevel(): void {
@@ -345,6 +367,7 @@ export class Game {
     this.accumulator = 0;
     this.ballHasMoved = false;
     this.resetCooldown = 0;
+    this.pendingJump = false;
 
     this.setState('PLAYING');
     this.ui.showToast(
@@ -431,6 +454,7 @@ export class Game {
   private quickResetToCheckpoint(): void {
     if (this.state !== 'PLAYING' || !this.currentLevel || this.resetCooldown > 0) return;
     this.resetCooldown = 0.5;
+    this.pendingJump = false;
     this.ball.respawnAt(this.lastCheckpointPos);
     this.cameraCtrl.reset(this.ball.getPosition(), this.lastCheckpointYaw);
     this.sound.playClick();
@@ -533,6 +557,7 @@ export class Game {
       : never
   ): void {
     this.state = next;
+    this.pendingJump = false;
     this.input.setTouchControlsActive(next === 'PLAYING');
     if (next !== 'PLAYING') {
       this.sound.updateRolling(0, false, false);
@@ -661,6 +686,7 @@ export class Game {
         } else if (pad.kind === 'slalom_bumper') {
           const len = Math.max(0.01, hDist);
           this.ball.applyBumperImpulse(dx / len, dz / len, pad.speed);
+          pad.popScale = 1.32;
           this.sound.playBumper();
           this.cameraCtrl.addShake(0.22);
           this.input.rumble(0.4, 95);
@@ -758,8 +784,13 @@ export class Game {
     this.elapsedLevelMs += dt * 1000;
     this.accumulator += dt;
 
+    // Persist jump press across high-refresh sub-step frames (120Hz/144Hz)
+    if (snap.jumpJustPressed) {
+      this.pendingJump = true;
+    }
+
     let jumpedThisFrame = false;
-    let jumpQueuedForStep = snap.jumpJustPressed;
+    let landedImpact = 0;
     let fellThisFrame = false;
 
     while (this.accumulator >= FIXED_DT && this.physics && this.currentLevel) {
@@ -768,12 +799,13 @@ export class Game {
         FIXED_DT,
         this.physics,
         { x: snap.moveX, y: snap.moveY },
-        jumpQueuedForStep,
+        this.pendingJump,
         this.cameraCtrl.yaw
       );
-      jumpQueuedForStep = false;
+      this.pendingJump = false;
       if (ev.jumped) jumpedThisFrame = true;
-      if (ev.landed && ev.landImpact > 0.35) {
+      if (ev.landed && ev.landImpact > 0.3) {
+        landedImpact = Math.max(landedImpact, ev.landImpact);
         this.cameraCtrl.addShake(ev.landImpact * 0.14);
         this.input.rumble(ev.landImpact * 0.25, 65);
       }
@@ -794,6 +826,10 @@ export class Game {
     if (jumpedThisFrame) {
       this.sound.playJump();
       this.input.rumble(0.16, 45);
+      this.particles.burstJumpPuff(this.ball.getPosition());
+    }
+    if (landedImpact > 0) {
+      this.particles.burstLandPuff(this.ball.getPosition(), landedImpact);
     }
 
     if (fellThisFrame) {
@@ -812,6 +848,9 @@ export class Game {
       }
 
       const nearest = this.currentLevel.sampleNearest(bPos.x, bPos.y, bPos.z);
+      // Keep directional shadow frustum centered neatly around the rolling ball
+      this.sunLight.position.set(bPos.x + 22, bPos.y + 38, bPos.z + 18);
+      this.sunLight.target.position.copy(bPos);
       this.cameraCtrl.updatePlaying(
         this.camera,
         dt,
@@ -819,7 +858,8 @@ export class Game {
         bVel,
         nearest.nearestYaw,
         nearest.slopeY,
-        snap.rightX
+        snap.rightX,
+        this.ball.isBoosting()
       );
 
       this.checkWorldInteractions(dt);

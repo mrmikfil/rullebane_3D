@@ -28,7 +28,7 @@ export class ParticleSystem {
   private rainbowIdx = 0;
 
   constructor() {
-    const geo = new THREE.BoxGeometry(0.24, 0.24, 0.24);
+    const geo = new THREE.IcosahedronGeometry(0.19, 0);
     const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     this.mesh = new THREE.InstancedMesh(geo, mat, MAX_PARTICLES);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -146,6 +146,45 @@ export class ParticleSystem {
         0.85,
         1.0,
         -9
+      );
+    }
+  }
+
+  public burstJumpPuff(pos: THREE.Vector3): void {
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.random() * 0.4;
+      const spd = 1.6 + Math.random() * 1.8;
+      this.spawn(
+        pos.x + Math.cos(a) * 0.35,
+        pos.y - 0.35,
+        pos.z + Math.sin(a) * 0.35,
+        Math.cos(a) * spd,
+        1.2 + Math.random() * 1.2,
+        Math.sin(a) * spd,
+        0xffffff,
+        0.42,
+        0.85,
+        -4
+      );
+    }
+  }
+
+  public burstLandPuff(pos: THREE.Vector3, intensity = 0.6): void {
+    const count = Math.round(6 + intensity * 8);
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2;
+      const spd = (1.8 + Math.random() * 2.4) * (0.7 + intensity * 0.5);
+      this.spawn(
+        pos.x + Math.cos(a) * 0.4,
+        pos.y - 0.4,
+        pos.z + Math.sin(a) * 0.4,
+        Math.cos(a) * spd,
+        0.8 + Math.random() * 1.4,
+        Math.sin(a) * spd,
+        0xe2e8f0,
+        0.38,
+        0.75 + intensity * 0.35,
+        -6
       );
     }
   }

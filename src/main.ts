@@ -12,9 +12,14 @@ async function bootstrap(): Promise<void> {
   // Register PWA Service Worker when supported (silently ignored in dev/non-HTTPS)
   if ('serviceWorker' in navigator && import.meta.env.PROD) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {
-        // Offline SW optional if hosted over plain HTTP
-      });
+      navigator.serviceWorker
+        .register('./sw.js', { updateViaCache: 'none' })
+        .then((reg) => {
+          reg.update().catch(() => {});
+        })
+        .catch(() => {
+          // Offline SW optional if hosted over plain HTTP
+        });
     });
   }
 }

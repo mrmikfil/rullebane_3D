@@ -701,8 +701,8 @@ export class UIManager {
       <div id="hud">
         <div class="hud-top">
           <div class="hud-group">
-            <button class="btn btn-slate btn-icon-sm" id="btn-pause" aria-label="Pause">⏸</button>
-            <button class="btn btn-blue btn-icon-sm" id="btn-reset" aria-label="Til checkpoint">↻</button>
+            <button class="btn btn-slate btn-icon-sm" id="btn-pause" tabindex="-1" aria-label="Pause">⏸</button>
+            <button class="btn btn-blue btn-icon-sm" id="btn-reset" tabindex="-1" aria-label="Til checkpoint">↻</button>
             <div class="hud-pill hud-lives" id="hud-lives"></div>
           </div>
           <div class="hud-center">
@@ -716,7 +716,7 @@ export class UIManager {
           </div>
           <div class="hud-group">
             <div class="hud-pill" id="hud-stars">⭐ 0/0</div>
-            <button class="btn btn-slate btn-icon-sm" id="btn-mute" aria-label="Lyd">${hud.muted ? '🔇' : '🔊'}</button>
+            <button class="btn btn-slate btn-icon-sm" id="btn-mute" tabindex="-1" aria-label="Lyd">${hud.muted ? '🔇' : '🔊'}</button>
           </div>
         </div>
         <div class="hud-powerup" id="hud-powerups"></div>
@@ -748,11 +748,19 @@ export class UIManager {
     this.hudFps = this.root.querySelector('#hud-fps');
     this.hudMuteBtn = this.root.querySelector('#btn-mute');
 
-    this.root.querySelector('#btn-pause')?.addEventListener('click', () => this.cb.onPause());
-    this.root.querySelector('#btn-reset')?.addEventListener('click', () => this.cb.onResetToCheckpoint());
-    this.root.querySelector('#btn-mute')?.addEventListener('click', () => this.cb.onToggleMute());
-    this.root.querySelector('#dbg-stars')?.addEventListener('click', () => this.cb.onDebugAddStars());
-    this.root.querySelector('#dbg-skip')?.addEventListener('click', () => this.cb.onDebugSkipLevel());
+    const bindHudBtn = (sel: string, fn: () => void) => {
+      const btn = this.root.querySelector<HTMLButtonElement>(sel);
+      if (!btn) return;
+      btn.addEventListener('click', (e) => {
+        (e.currentTarget as HTMLButtonElement).blur();
+        fn();
+      });
+    };
+    bindHudBtn('#btn-pause', () => this.cb.onPause());
+    bindHudBtn('#btn-reset', () => this.cb.onResetToCheckpoint());
+    bindHudBtn('#btn-mute', () => this.cb.onToggleMute());
+    bindHudBtn('#dbg-stars', () => this.cb.onDebugAddStars());
+    bindHudBtn('#dbg-skip', () => this.cb.onDebugSkipLevel());
 
     this.updateHUDFast(hud);
   }

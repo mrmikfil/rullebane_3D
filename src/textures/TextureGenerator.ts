@@ -9,76 +9,168 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
   return [canvas, ctx];
 }
 
-function finalizeTexture(canvas: HTMLCanvasElement, repeatX = 1, repeatY = 1): THREE.CanvasTexture {
+function finalizeTexture(
+  canvas: HTMLCanvasElement,
+  repeatX = 1,
+  repeatY = 1,
+  isColor = true
+): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   return tex;
 }
 
 export class TextureGenerator {
-  private ballMatCache = new Map<BallSkinId, THREE.MeshStandardMaterial>();
+  private ballMatCache = new Map<BallSkinId, THREE.MeshPhysicalMaterial>();
   private trackTexCache = new Map<ThemeId, THREE.CanvasTexture>();
+  private trackBumpCache = new Map<ThemeId, THREE.CanvasTexture>();
   private sideTexCache = new Map<ThemeId, THREE.CanvasTexture>();
   private skyTexCache = new Map<ThemeId, THREE.CanvasTexture>();
+  private envRT: THREE.WebGLRenderTarget | null = null;
 
   public readonly shadowTexture: THREE.CanvasTexture;
+  public readonly glowTexture: THREE.CanvasTexture;
   public readonly boostTexture: THREE.CanvasTexture;
   public readonly jumpPadTexture: THREE.CanvasTexture;
   public readonly checkerTexture: THREE.CanvasTexture;
   public readonly checkpointTexture: THREE.CanvasTexture;
   public readonly lavaLakeTexture: THREE.CanvasTexture;
+  public readonly bowlingPinTexture: THREE.CanvasTexture;
+  public readonly beachBallTexture: THREE.CanvasTexture;
 
   constructor() {
     this.shadowTexture = this.createShadowTexture();
+    this.glowTexture = this.createGlowTexture();
     this.boostTexture = this.createBoostTexture();
     this.jumpPadTexture = this.createJumpPadTexture();
     this.checkerTexture = this.createCheckerTexture();
     this.checkpointTexture = this.createCheckpointTexture();
     this.lavaLakeTexture = this.createLavaLakeTexture();
+    this.bowlingPinTexture = this.createBowlingPinTexture();
+    this.beachBallTexture = this.createBeachBallTexture();
   }
 
-  public getBallMaterial(skin: BallSkinId): THREE.MeshStandardMaterial {
+  /** Creates a bright glossy procedural studio/sky environment map for PBR clearcoat reflections. */
+  public createEnvironmentMap(renderer: THREE.WebGLRenderer): THREE.Texture {
+    if (this.envRT) return this.envRT.texture;
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x9bd2ff);
+
+    const skyGeo = new THREE.SphereGeometry(20, 24, 16);
+    const [c, ctx] = makeCanvas(128, 128);
+    const g = ctx.createLinearGradient(0, 0, 0, 128);
+    g.addColorStop(0, '#38bdf8');
+    g.addColorStop(0.48, '#e0f2fe');
+    g.addColorStop(0.55, '#fef9c3');
+    g.addColorStop(1, '#3b5249');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    const envTex = new THREE.CanvasTexture(c);
+    envTex.colorSpace = THREE.SRGBColorSpace;
+    const skyMat = new THREE.MeshBasicMaterial({ map: envTex, side: THREE.BackSide });
+    envScene.add(new THREE.Mesh(skyGeo, skyMat));
+
+    const lightMat1 = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const lightMat2 = new THREE.MeshBasicMaterial({ color: 0xfff1c2 });
+    const lightMat3 = new THREE.MeshBasicMaterial({ color: 0xbae6fd });
+
+    const box1 = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), lightMat1);
+    box1.position.set(8, 11, 7);
+    box1.lookAt(0, 0, 0);
+
+    const box2 = new THREE.Mesh(new THREE.PlaneGeometry(12, 8), lightMat2);
+    box2.position.set(-10, 6, 4);
+    box2.lookAt(0, 0, 0);
+
+    const box3 = new THREE.Mesh(new THREE.PlaneGeometry(14, 6), lightMat3);
+    box3.position.set(0, 3, -12);
+    box3.lookAt(0, 0, 0);
+
+    envScene.add(box1, box2, box3);
+
+    this.envRT = pmrem.fromScene(envScene, 0.04);
+
+    skyGeo.dispose();
+    skyMat.dispose();
+    envTex.dispose();
+    box1.geometry.dispose();
+    box2.geometry.dispose();
+    box3.geometry.dispose();
+    lightMat1.dispose();
+    lightMat2.dispose();
+    lightMat3.dispose();
+    pmrem.dispose();
+
+    return this.envRT.texture;
+  }
+
+  public getBallMaterial(skin: BallSkinId): THREE.MeshPhysicalMaterial {
     const cached = this.ballMatCache.get(skin);
     if (cached) return cached;
 
     const tex = this.createBallTexture(skin);
-    let metalness = 0.12;
-    let roughness = 0.34;
+    let metalness = 0.1;
+    let roughness = 0.24;
+    let clearcoat = 0.82;
+    let clearcoatRoughness = 0.12;
     let emissive = 0x000000;
     let emissiveIntensity = 0;
+    let bumpMap: THREE.Texture | null = null;
+    let bumpScale = 0;
 
     if (skin === 'gold') {
-      metalness = 0.85;
-      roughness = 0.18;
-    } else if (skin === 'disco') {
       metalness = 0.92;
       roughness = 0.14;
+      clearcoat = 0.9;
+    } else if (skin === 'disco') {
+      metalness = 0.95;
+      roughness = 0.1;
+      clearcoat = 1.0;
     } else if (skin === 'neon') {
       emissive = 0x06b6d4;
-      emissiveIntensity = 0.42;
-      roughness = 0.2;
+      emissiveIntensity = 0.52;
+      roughness = 0.16;
     } else if (skin === 'lava') {
-      emissive = 0xea580c;
-      emissiveIntensity = 0.35;
-      roughness = 0.4;
+      emissive = 0xf97316;
+      emissiveIntensity = 0.45;
+      roughness = 0.35;
+      clearcoat = 0.4;
     } else if (skin === 'ice') {
-      metalness = 0.25;
-      roughness = 0.12;
+      metalness = 0.22;
+      roughness = 0.08;
+      clearcoat = 1.0;
+      clearcoatRoughness = 0.06;
       emissive = 0x38bdf8;
-      emissiveIntensity = 0.16;
+      emissiveIntensity = 0.2;
+    } else if (skin === 'basketball') {
+      roughness = 0.55;
+      clearcoat = 0.25;
+      bumpMap = this.createDimpleBump();
+      bumpScale = 0.04;
+    } else if (skin === 'football') {
+      roughness = 0.28;
+      clearcoat = 0.72;
     }
 
-    const mat = new THREE.MeshStandardMaterial({
+    const mat = new THREE.MeshPhysicalMaterial({
       map: tex,
       metalness,
       roughness,
+      clearcoat,
+      clearcoatRoughness,
       emissive,
       emissiveIntensity,
+      bumpMap: bumpMap ?? undefined,
+      bumpScale,
+      envMapIntensity: skin === 'gold' || skin === 'disco' ? 1.4 : 1.05,
     });
     this.ballMatCache.set(skin, mat);
     return mat;
@@ -89,6 +181,14 @@ export class TextureGenerator {
     if (cached) return cached;
     const tex = this.createTrackTexture(theme);
     this.trackTexCache.set(theme, tex);
+    return tex;
+  }
+
+  public getTrackBumpTexture(theme: ThemeId): THREE.CanvasTexture {
+    const cached = this.trackBumpCache.get(theme);
+    if (cached) return cached;
+    const tex = this.createTrackBumpTexture(theme);
+    this.trackBumpCache.set(theme, tex);
     return tex;
   }
 
@@ -108,45 +208,73 @@ export class TextureGenerator {
     return tex;
   }
 
+  private createDimpleBump(): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(256, 128);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 256, 128);
+    for (let i = 0; i < 650; i++) {
+      const x = (i * 73) % 256;
+      const y = (i * 41) % 128;
+      ctx.fillStyle = i % 2 === 0 ? '#505050' : '#b4b4b4';
+      ctx.beginPath();
+      ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return finalizeTexture(canvas, 2, 1, false);
+  }
+
   private createBallTexture(skin: BallSkinId): THREE.CanvasTexture {
     const [canvas, ctx] = makeCanvas(512, 256);
 
     switch (skin) {
       case 'classic': {
         const g = ctx.createLinearGradient(0, 0, 0, 256);
-        g.addColorStop(0, '#fb7185');
-        g.addColorStop(0.5, '#f97316');
-        g.addColorStop(1, '#e11d48');
+        g.addColorStop(0, '#ff4d6d');
+        g.addColorStop(0.32, '#ff758f');
+        g.addColorStop(0.5, '#fb923c');
+        g.addColorStop(0.75, '#f43f5e');
+        g.addColorStop(1, '#be123c');
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, 512, 256);
-        ctx.fillStyle = '#fde047';
-        ctx.fillRect(0, 108, 512, 40);
+
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(0, 102, 512, 52);
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 100, 512, 8);
-        ctx.fillRect(0, 148, 512, 8);
-        for (let i = 0; i < 6; i++) {
+        ctx.fillRect(0, 92, 512, 10);
+        ctx.fillRect(0, 154, 512, 10);
+        ctx.fillStyle = '#0ea5e9';
+        ctx.fillRect(0, 118, 512, 20);
+
+        for (let i = 0; i < 8; i++) {
+          const cx = 32 + i * 64;
+          ctx.fillStyle = 'rgba(255,255,255,0.88)';
           ctx.beginPath();
-          ctx.arc(42 + i * 85, 60, 18, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(255,255,255,0.45)';
+          ctx.arc(cx, 54, 12, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(254,240,138,0.75)';
+          ctx.beginPath();
+          ctx.arc(cx + 32, 202, 10, 0, Math.PI * 2);
           ctx.fill();
         }
         break;
       }
       case 'football': {
-        ctx.fillStyle = '#f8fafc';
+        const g = ctx.createLinearGradient(0, 0, 0, 256);
+        g.addColorStop(0, '#ffffff');
+        g.addColorStop(1, '#e2e8f0');
+        ctx.fillStyle = g;
         ctx.fillRect(0, 0, 512, 256);
-        ctx.strokeStyle = '#94a3b8';
-        ctx.lineWidth = 4;
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 5;
         const pts: Array<[number, number]> = [
           [64, 64], [192, 64], [320, 64], [448, 64],
           [0, 128], [128, 128], [256, 128], [384, 128], [512, 128],
           [64, 192], [192, 192], [320, 192], [448, 192],
         ];
-        // Draw connecting lines
         for (let i = 0; i < pts.length; i++) {
           for (let j = i + 1; j < pts.length; j++) {
             const d = Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]);
-            if (d < 100) {
+            if (d < 102) {
               ctx.beginPath();
               ctx.moveTo(pts[i][0], pts[i][1]);
               ctx.lineTo(pts[j][0], pts[j][1]);
@@ -154,30 +282,31 @@ export class TextureGenerator {
             }
           }
         }
-        // Black pentagons
-        ctx.fillStyle = '#111827';
         for (const [cx, cy] of pts) {
           ctx.beginPath();
           for (let k = 0; k < 5; k++) {
             const a = (k * Math.PI * 2) / 5 - Math.PI / 2;
-            const px = cx + Math.cos(a) * 28;
-            const py = cy + Math.sin(a) * 28;
+            const px = cx + Math.cos(a) * 29;
+            const py = cy + Math.sin(a) * 29;
             if (k === 0) ctx.moveTo(px, py);
             else ctx.lineTo(px, py);
           }
           ctx.closePath();
+          ctx.fillStyle = '#0f172a';
           ctx.fill();
+          ctx.strokeStyle = '#334155';
+          ctx.lineWidth = 2;
+          ctx.stroke();
         }
         break;
       }
       case 'basketball': {
-        ctx.fillStyle = '#ea580c';
+        const g = ctx.createLinearGradient(0, 0, 0, 256);
+        g.addColorStop(0, '#fb923c');
+        g.addColorStop(0.5, '#ea580c');
+        g.addColorStop(1, '#c2410c');
+        ctx.fillStyle = g;
         ctx.fillRect(0, 0, 512, 256);
-        // Subtle pebbled texture
-        for (let i = 0; i < 900; i++) {
-          ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.09)' : 'rgba(255,220,180,0.09)';
-          ctx.fillRect((i * 73) % 512, (i * 41) % 256, 3, 3);
-        }
         ctx.strokeStyle = '#1c1917';
         ctx.lineWidth = 10;
         ctx.beginPath();
@@ -200,30 +329,32 @@ export class TextureGenerator {
         break;
       }
       case 'rainbow': {
-        const colors = ['#ef4444', '#f97316', '#facc15', '#22c55e', '#3b82f6', '#8b5cf6', '#ec4899'];
+        const colors = ['#ef4444', '#f97316', '#fde047', '#22c55e', '#06b6d4', '#3b82f6', '#a855f7', '#ec4899'];
         const stripeW = 512 / colors.length;
         colors.forEach((c, i) => {
           ctx.fillStyle = c;
           ctx.fillRect(i * stripeW, 0, stripeW + 2, 256);
         });
-        // Add diagonal white sparkle stripes
-        ctx.fillStyle = 'rgba(255,255,255,0.22)';
+        ctx.fillStyle = 'rgba(255,255,255,0.28)';
         for (let y = 0; y < 256; y += 64) {
-          ctx.fillRect(0, y, 512, 16);
+          ctx.fillRect(0, y, 512, 14);
         }
         break;
       }
       case 'neon': {
-        ctx.fillStyle = '#0f172a';
+        ctx.fillStyle = '#090f24';
         ctx.fillRect(0, 0, 512, 256);
+        ctx.shadowBlur = 14;
+        ctx.shadowColor = '#22d3ee';
         ctx.strokeStyle = '#22d3ee';
-        ctx.lineWidth = 8;
+        ctx.lineWidth = 6;
         for (let x = 0; x <= 512; x += 64) {
           ctx.beginPath();
           ctx.moveTo(x, 0);
           ctx.lineTo(x, 256);
           ctx.stroke();
         }
+        ctx.shadowColor = '#f472b6';
         ctx.strokeStyle = '#f472b6';
         for (let y = 0; y <= 256; y += 64) {
           ctx.beginPath();
@@ -231,11 +362,12 @@ export class TextureGenerator {
           ctx.lineTo(512, y);
           ctx.stroke();
         }
-        ctx.fillStyle = '#fde047';
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#fef08a';
         for (let x = 32; x < 512; x += 64) {
           for (let y = 32; y < 256; y += 64) {
             ctx.beginPath();
-            ctx.arc(x, y, 7, 0, Math.PI * 2);
+            ctx.arc(x, y, 8, 0, Math.PI * 2);
             ctx.fill();
           }
         }
@@ -244,13 +376,12 @@ export class TextureGenerator {
       case 'lava': {
         ctx.fillStyle = '#1c1917';
         ctx.fillRect(0, 0, 512, 256);
-        // Glowing magma veins
         const g = ctx.createLinearGradient(0, 0, 512, 256);
-        g.addColorStop(0, '#facc15');
-        g.addColorStop(0.5, '#f97316');
+        g.addColorStop(0, '#fef08a');
+        g.addColorStop(0.45, '#f97316');
         g.addColorStop(1, '#dc2626');
         ctx.strokeStyle = g;
-        ctx.lineWidth = 14;
+        ctx.lineWidth = 16;
         for (let i = 0; i < 8; i++) {
           ctx.beginPath();
           ctx.moveTo((i * 75) % 512, 0);
@@ -261,32 +392,32 @@ export class TextureGenerator {
           );
           ctx.stroke();
         }
-        ctx.lineWidth = 6;
-        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = '#fef9c3';
         for (let i = 0; i < 5; i++) {
           ctx.beginPath();
           ctx.moveTo(0, 32 + i * 48);
-          ctx.quadraticCurveTo(256, 12 + i * 50, 512, 32 + i * 48);
+          ctx.quadraticCurveTo(256, 8 + i * 50, 512, 32 + i * 48);
           ctx.stroke();
         }
         break;
       }
       case 'ice': {
         const g = ctx.createLinearGradient(0, 0, 0, 256);
-        g.addColorStop(0, '#e0f2fe');
-        g.addColorStop(0.5, '#38bdf8');
+        g.addColorStop(0, '#f0f9ff');
+        g.addColorStop(0.48, '#38bdf8');
         g.addColorStop(1, '#0284c7');
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, 512, 256);
-        ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+        ctx.strokeStyle = 'rgba(255,255,255,0.92)';
         ctx.lineWidth = 4;
-        for (let i = 0; i < 16; i++) {
+        for (let i = 0; i < 18; i++) {
           const sx = (i * 59) % 512;
           const sy = (i * 37) % 256;
           ctx.beginPath();
           ctx.moveTo(sx, sy);
-          ctx.lineTo(sx + ((i % 2) * 2 - 1) * 55, sy + 45);
-          ctx.lineTo(sx + 10, sy + 80);
+          ctx.lineTo(sx + ((i % 2) * 2 - 1) * 58, sy + 45);
+          ctx.lineTo(sx + 10, sy + 82);
           ctx.stroke();
         }
         break;
@@ -296,7 +427,9 @@ export class TextureGenerator {
         const rows = 8;
         const cw = 512 / cols;
         const ch = 256 / rows;
-        const palette = ['#f8fafc', '#cbd5e1', '#e0f2fe', '#fce7f3', '#fef9c3', '#94a3b8'];
+        const palette = ['#ffffff', '#cbd5e1', '#bae6fd', '#fbcfe8', '#fef08a', '#94a3b8'];
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, 512, 256);
         for (let r = 0; r < rows; r++) {
           for (let c = 0; c < cols; c++) {
             ctx.fillStyle = palette[(r * 7 + c * 3) % palette.length];
@@ -306,7 +439,6 @@ export class TextureGenerator {
         break;
       }
       case 'pixel': {
-        // Minecraft-inspired grass/dirt/diamond blocks
         const size = 32;
         for (let y = 0; y < 256; y += size) {
           for (let x = 0; x < 512; x += size) {
@@ -327,46 +459,49 @@ export class TextureGenerator {
       }
       case 'gold': {
         const g = ctx.createLinearGradient(0, 0, 512, 256);
-        g.addColorStop(0, '#fef08a');
+        g.addColorStop(0, '#fef9c3');
         g.addColorStop(0.5, '#f59e0b');
         g.addColorStop(1, '#fde047');
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, 512, 256);
-        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.strokeStyle = '#b45309';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(0, 102, 512, 52);
+        ctx.fillStyle = 'rgba(255,255,255,0.6)';
         for (let i = 0; i < 6; i++) {
           ctx.beginPath();
           ctx.arc(42 + i * 85, 128, 16, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.strokeStyle = '#b45309';
-        ctx.lineWidth = 6;
-        ctx.strokeRect(0, 100, 512, 56);
         break;
       }
       case 'smiley': {
-        ctx.fillStyle = '#fde047';
+        const g = ctx.createLinearGradient(0, 0, 0, 256);
+        g.addColorStop(0, '#fef08a');
+        g.addColorStop(1, '#facc15');
+        ctx.fillStyle = g;
         ctx.fillRect(0, 0, 512, 256);
         const drawFace = (cx: number) => {
           ctx.fillStyle = '#0f172a';
           ctx.beginPath();
-          ctx.ellipse(cx - 28, 105, 11, 16, 0, 0, Math.PI * 2);
-          ctx.ellipse(cx + 28, 105, 11, 16, 0, 0, Math.PI * 2);
+          ctx.ellipse(cx - 28, 104, 12, 18, 0, 0, Math.PI * 2);
+          ctx.ellipse(cx + 28, 104, 12, 18, 0, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = '#fff';
           ctx.beginPath();
-          ctx.arc(cx - 32, 98, 4, 0, Math.PI * 2);
-          ctx.arc(cx + 24, 98, 4, 0, Math.PI * 2);
+          ctx.arc(cx - 32, 96, 5, 0, Math.PI * 2);
+          ctx.arc(cx + 24, 96, 5, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = '#fb7185';
           ctx.beginPath();
-          ctx.arc(cx - 50, 134, 14, 0, Math.PI * 2);
-          ctx.arc(cx + 50, 134, 14, 0, Math.PI * 2);
+          ctx.arc(cx - 52, 134, 14, 0, Math.PI * 2);
+          ctx.arc(cx + 52, 134, 14, 0, Math.PI * 2);
           ctx.fill();
           ctx.strokeStyle = '#0f172a';
-          ctx.lineWidth = 9;
+          ctx.lineWidth = 10;
           ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.arc(cx, 126, 44, 0.2 * Math.PI, 0.8 * Math.PI);
+          ctx.arc(cx, 126, 46, 0.2 * Math.PI, 0.8 * Math.PI);
           ctx.stroke();
         };
         drawFace(128);
@@ -374,7 +509,10 @@ export class TextureGenerator {
         break;
       }
       case 'ladybug': {
-        ctx.fillStyle = '#ef4444';
+        const g = ctx.createLinearGradient(0, 0, 0, 256);
+        g.addColorStop(0, '#ff4d4d');
+        g.addColorStop(1, '#dc2626');
+        ctx.fillStyle = g;
         ctx.fillRect(0, 0, 512, 256);
         ctx.fillStyle = '#111827';
         ctx.fillRect(0, 0, 512, 52);
@@ -393,49 +531,169 @@ export class TextureGenerator {
       }
     }
 
-    return finalizeTexture(canvas, 1, 1);
+    return finalizeTexture(canvas, 1, 1, true);
   }
 
   private createTrackTexture(theme: ThemeId): THREE.CanvasTexture {
-    const [canvas, ctx] = makeCanvas(256, 256);
+    const [canvas, ctx] = makeCanvas(512, 512);
 
     if (theme === 'grass') {
-      // Crisp blocky grass pattern + bright center lane guide
-      const sz = 32;
-      for (let y = 0; y < 256; y += sz) {
-        for (let x = 0; x < 256; x += sz) {
-          const v = ((x * 3 + y * 7) / sz) % 4;
-          ctx.fillStyle = v === 0 ? '#22c55e' : v === 1 ? '#16a34a' : v === 2 ? '#4ade80' : '#15803d';
-          ctx.fillRect(x, y, sz, sz);
-        }
+      const g = ctx.createLinearGradient(0, 0, 512, 0);
+      g.addColorStop(0, '#16a34a');
+      g.addColorStop(0.5, '#22c55e');
+      g.addColorStop(1, '#16a34a');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 512, 512);
+
+      for (let y = 0; y < 512; y += 64) {
+        ctx.fillStyle = (y / 64) % 2 === 0 ? 'rgba(134, 239, 172, 0.22)' : 'rgba(20, 83, 45, 0.08)';
+        ctx.fillRect(0, y, 512, 64);
       }
-      ctx.fillStyle = 'rgba(255,255,255,0.28)';
-      ctx.fillRect(10, 0, 12, 256);
-      ctx.fillRect(234, 0, 12, 256);
-      ctx.fillStyle = 'rgba(253,224,71,0.45)';
-      ctx.fillRect(120, 20, 16, 84);
-      ctx.fillRect(120, 148, 16, 84);
+
+      for (let i = 0; i < 420; i++) {
+        const bx = (i * 89) % 512;
+        const by = (i * 53) % 512;
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(187,247,208,0.45)' : 'rgba(21,128,61,0.35)';
+        ctx.fillRect(bx, by, 4, 10);
+      }
+
+      for (let i = 0; i < 12; i++) {
+        const fx = i % 2 === 0 ? 48 + (i * 7) % 30 : 434 + (i * 7) % 30;
+        const fy = (i * 97 + 20) % 512;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = '#fefce8';
+      ctx.fillRect(14, 0, 18, 512);
+      ctx.fillRect(480, 0, 18, 512);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(244, 28, 24, 180);
+      ctx.fillRect(244, 284, 24, 180);
     } else if (theme === 'waterpark') {
-      ctx.fillStyle = '#06b6d4';
-      ctx.fillRect(0, 0, 256, 256);
+      const g = ctx.createLinearGradient(0, 0, 512, 0);
+      g.addColorStop(0, '#0891b2');
+      g.addColorStop(0.5, '#22d3ee');
+      g.addColorStop(1, '#0891b2');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 512, 512);
+
       ctx.strokeStyle = 'rgba(255,255,255,0.28)';
       ctx.lineWidth = 4;
-      for (let y = 0; y < 256; y += 32) {
-        for (let x = 0; x < 256; x += 32) {
-          ctx.strokeRect(x, y, 32, 32);
+      for (let y = 0; y <= 512; y += 64) {
+        for (let x = 0; x <= 512; x += 64) {
+          ctx.strokeRect(x, y, 64, 64);
         }
       }
+      ctx.fillStyle = 'rgba(224,242,254,0.24)';
+      for (let i = 0; i < 24; i++) {
+        ctx.beginPath();
+        ctx.ellipse((i * 83) % 512, (i * 113) % 512, 28, 12, 0.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.fillStyle = '#fde047';
-      ctx.fillRect(8, 0, 16, 256);
-      ctx.fillRect(232, 0, 16, 256);
-      ctx.fillStyle = 'rgba(255,255,255,0.5)';
-      ctx.fillRect(116, 16, 24, 96);
-      ctx.fillRect(116, 144, 24, 96);
+      ctx.fillRect(10, 0, 22, 512);
+      ctx.fillRect(480, 0, 22, 512);
+      ctx.fillStyle = '#fb7185';
+      ctx.fillRect(38, 0, 10, 512);
+      ctx.fillRect(464, 0, 10, 512);
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.fillRect(242, 24, 28, 190);
+      ctx.fillRect(242, 280, 28, 190);
     } else if (theme === 'space') {
-      ctx.fillStyle = '#1e1b4b';
-      ctx.fillRect(0, 0, 256, 256);
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 3;
+      ctx.fillStyle = '#111834';
+      ctx.fillRect(0, 0, 512, 512);
+      ctx.fillStyle = '#1e274f';
+      for (let y = 8; y < 512; y += 128) {
+        for (let x = 40; x < 472; x += 216) {
+          ctx.fillRect(x, y, 200, 112);
+        }
+      }
+      ctx.strokeStyle = 'rgba(56,189,248,0.55)';
+      ctx.lineWidth = 4;
+      for (let i = 0; i <= 512; i += 64) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i, 512);
+        ctx.moveTo(0, i);
+        ctx.lineTo(512, i);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(0, 0, 20, 512);
+      ctx.fillRect(492, 0, 20, 512);
+      ctx.fillStyle = '#e879f9';
+      ctx.fillRect(246, 36, 20, 160);
+      ctx.fillRect(246, 292, 20, 160);
+    } else if (theme === 'ice') {
+      const g = ctx.createLinearGradient(0, 0, 512, 0);
+      g.addColorStop(0, '#7dd3fc');
+      g.addColorStop(0.5, '#f0f9ff');
+      g.addColorStop(1, '#7dd3fc');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 512, 512);
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.beginPath();
+      ctx.moveTo(60, 0); ctx.lineTo(260, 160); ctx.lineTo(140, 280); ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(460, 120); ctx.lineTo(310, 320); ctx.lineTo(480, 480); ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(14,165,233,0.48)';
+      ctx.lineWidth = 4;
+      for (let i = 0; i < 14; i++) {
+        const sx = (i * 77) % 512;
+        const sy = (i * 93) % 512;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + 52, sy + 44);
+        ctx.lineTo(sx + 20, sy + 96);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#0284c7';
+      ctx.fillRect(10, 0, 20, 512);
+      ctx.fillRect(482, 0, 20, 512);
+    } else {
+      ctx.fillStyle = '#1c1917';
+      ctx.fillRect(0, 0, 512, 512);
+      for (let y = 0; y < 512; y += 64) {
+        for (let x = 0; x < 512; x += 128) {
+          const offset = (y / 64) % 2 === 0 ? 0 : 64;
+          const shade = ((x + y) / 64) % 2 === 0 ? '#342e2b' : '#292524';
+          ctx.fillStyle = shade;
+          ctx.fillRect((x + offset) % 512 + 4, y + 4, 120, 56);
+        }
+      }
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(128, 0); ctx.lineTo(165, 160); ctx.lineTo(135, 340); ctx.lineTo(155, 512);
+      ctx.moveTo(370, 0); ctx.lineTo(345, 190); ctx.lineTo(385, 380); ctx.lineTo(360, 512);
+      ctx.stroke();
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#fb923c';
+      ctx.fillRect(0, 0, 22, 512);
+      ctx.fillRect(490, 0, 22, 512);
+    }
+
+    return finalizeTexture(canvas, 1, 1, true);
+  }
+
+  private createTrackBumpTexture(theme: ThemeId): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(256, 256);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 256, 256);
+    if (theme === 'lava' || theme === 'space' || theme === 'waterpark') {
+      ctx.strokeStyle = '#383838';
+      ctx.lineWidth = 4;
       for (let i = 0; i <= 256; i += 64) {
         ctx.beginPath();
         ctx.moveTo(i, 0);
@@ -444,142 +702,180 @@ export class TextureGenerator {
         ctx.lineTo(256, i);
         ctx.stroke();
       }
-      ctx.fillStyle = '#22d3ee';
-      ctx.fillRect(0, 0, 14, 256);
-      ctx.fillRect(242, 0, 14, 256);
-      ctx.fillStyle = '#e879f9';
-      ctx.fillRect(122, 32, 12, 64);
-      ctx.fillRect(122, 160, 12, 64);
-    } else if (theme === 'ice') {
-      const g = ctx.createLinearGradient(0, 0, 256, 0);
-      g.addColorStop(0, '#bae6fd');
-      g.addColorStop(0.5, '#f0f9ff');
-      g.addColorStop(1, '#bae6fd');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, 256, 256);
-      ctx.strokeStyle = 'rgba(14,165,233,0.45)';
-      ctx.lineWidth = 3;
+    } else if (theme === 'grass') {
+      for (let i = 0; i < 400; i++) {
+        ctx.fillStyle = i % 2 === 0 ? '#686868' : '#969696';
+        ctx.fillRect((i * 47) % 256, (i * 71) % 256, 3, 5);
+      }
+    } else {
+      ctx.strokeStyle = '#b0b0b0';
+      ctx.lineWidth = 2;
       for (let i = 0; i < 12; i++) {
-        const sx = (i * 47) % 256;
-        const sy = (i * 61) % 256;
         ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.lineTo(sx + 38, sy + 28);
-        ctx.lineTo(sx + 18, sy + 64);
+        ctx.moveTo((i * 43) % 256, (i * 29) % 256);
+        ctx.lineTo((i * 43 + 40) % 256, (i * 29 + 30) % 256);
         ctx.stroke();
       }
-      ctx.fillStyle = '#0284c7';
-      ctx.fillRect(4, 0, 12, 256);
-      ctx.fillRect(240, 0, 12, 256);
-    } else {
-      // lava basalt
-      ctx.fillStyle = '#292524';
-      ctx.fillRect(0, 0, 256, 256);
-      ctx.fillStyle = '#3f3835';
-      for (let y = 0; y < 256; y += 32) {
-        for (let x = 0; x < 256; x += 64) {
-          const offset = (y / 32) % 2 === 0 ? 0 : 32;
-          ctx.fillRect((x + offset) % 256 + 2, y + 2, 60, 28);
-        }
-      }
-      ctx.fillStyle = '#f97316';
-      ctx.fillRect(0, 0, 14, 256);
-      ctx.fillRect(242, 0, 14, 256);
-      ctx.strokeStyle = '#fb923c';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(64, 0);
-      ctx.lineTo(90, 90);
-      ctx.lineTo(70, 180);
-      ctx.lineTo(82, 256);
-      ctx.stroke();
     }
-
-    return finalizeTexture(canvas, 1, 1);
+    return finalizeTexture(canvas, 1, 1, false);
   }
 
   private createSideTexture(theme: ThemeId): THREE.CanvasTexture {
-    const [canvas, ctx] = makeCanvas(128, 128);
+    const [canvas, ctx] = makeCanvas(256, 128);
     if (theme === 'grass') {
       ctx.fillStyle = '#78350f';
-      ctx.fillRect(0, 0, 128, 128);
+      ctx.fillRect(0, 0, 256, 128);
       ctx.fillStyle = '#92400e';
-      for (let y = 24; y < 128; y += 24) {
-        for (let x = 0; x < 128; x += 32) {
-          ctx.fillRect(x + ((y / 24) % 2) * 16, y, 16, 16);
+      for (let y = 26; y < 128; y += 26) {
+        for (let x = 0; x < 256; x += 44) {
+          ctx.fillRect(x + ((y / 26) % 2) * 20, y, 36, 18);
         }
       }
-      ctx.fillStyle = '#22c55e';
-      ctx.fillRect(0, 0, 128, 22);
+      ctx.fillStyle = '#16a34a';
+      ctx.fillRect(0, 0, 256, 26);
+      ctx.fillStyle = '#4ade80';
+      ctx.fillRect(0, 0, 256, 8);
     } else if (theme === 'waterpark') {
       ctx.fillStyle = '#0369a1';
-      ctx.fillRect(0, 0, 128, 128);
-      ctx.fillStyle = '#ec4899';
-      ctx.fillRect(0, 0, 128, 22);
+      ctx.fillRect(0, 0, 256, 128);
+      ctx.fillStyle = '#f43f5e';
+      ctx.fillRect(0, 0, 256, 24);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(0, 24, 256, 12);
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 22, 128, 10);
+      for (let x = 0; x < 256; x += 48) {
+        ctx.fillRect(x, 60, 28, 12);
+      }
     } else if (theme === 'space') {
       ctx.fillStyle = '#0f172a';
-      ctx.fillRect(0, 0, 128, 128);
+      ctx.fillRect(0, 0, 256, 128);
       ctx.fillStyle = '#22d3ee';
-      ctx.fillRect(0, 0, 128, 16);
-      ctx.fillRect(0, 112, 128, 16);
+      ctx.fillRect(0, 0, 256, 16);
+      ctx.fillStyle = '#a855f7';
+      ctx.fillRect(0, 112, 256, 16);
     } else if (theme === 'ice') {
-      ctx.fillStyle = '#0ea5e9';
-      ctx.fillRect(0, 0, 128, 128);
+      ctx.fillStyle = '#0284c7';
+      ctx.fillRect(0, 0, 256, 128);
       ctx.fillStyle = '#e0f2fe';
-      ctx.fillRect(0, 0, 128, 20);
+      ctx.fillRect(0, 0, 256, 24);
     } else {
       ctx.fillStyle = '#1c1917';
-      ctx.fillRect(0, 0, 128, 128);
+      ctx.fillRect(0, 0, 256, 128);
       ctx.fillStyle = '#f97316';
-      ctx.fillRect(0, 0, 128, 14);
-      ctx.fillStyle = '#ef4444';
-      ctx.fillRect(0, 56, 128, 12);
+      ctx.fillRect(0, 0, 256, 14);
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(0, 56, 256, 14);
     }
-    return finalizeTexture(canvas, 2, 1);
+    return finalizeTexture(canvas, 2, 1, true);
   }
 
   private createSkyTexture(theme: ThemeId): THREE.CanvasTexture {
-    const [canvas, ctx] = makeCanvas(256, 256);
+    const [canvas, ctx] = makeCanvas(512, 256);
     const g = ctx.createLinearGradient(0, 0, 0, 256);
     if (theme === 'grass') {
-      g.addColorStop(0, '#0284c7');
-      g.addColorStop(0.55, '#38bdf8');
-      g.addColorStop(1, '#e0f2fe');
-    } else if (theme === 'waterpark') {
       g.addColorStop(0, '#0369a1');
-      g.addColorStop(0.5, '#38bdf8');
-      g.addColorStop(1, '#cffafe');
+      g.addColorStop(0.32, '#0ea5e9');
+      g.addColorStop(0.56, '#7dd3fc');
+      g.addColorStop(0.75, '#fef9c3');
+      g.addColorStop(1, '#bae6fd');
+    } else if (theme === 'waterpark') {
+      g.addColorStop(0, '#0284c7');
+      g.addColorStop(0.38, '#22d3ee');
+      g.addColorStop(0.62, '#a5f3fc');
+      g.addColorStop(1, '#fef9c3');
     } else if (theme === 'space') {
-      g.addColorStop(0, '#030712');
-      g.addColorStop(0.55, '#1e1b4b');
-      g.addColorStop(1, '#312e81');
+      g.addColorStop(0, '#020617');
+      g.addColorStop(0.38, '#1e1b4b');
+      g.addColorStop(0.65, '#3b0764');
+      g.addColorStop(1, '#090d24');
     } else if (theme === 'ice') {
-      g.addColorStop(0, '#2563eb');
-      g.addColorStop(0.5, '#93c5fd');
-      g.addColorStop(1, '#f0f9ff');
+      g.addColorStop(0, '#1d4ed8');
+      g.addColorStop(0.35, '#60a5fa');
+      g.addColorStop(0.65, '#e0f2fe');
+      g.addColorStop(1, '#f8fafc');
     } else {
       g.addColorStop(0, '#1c0a0d');
-      g.addColorStop(0.55, '#7c2d12');
-      g.addColorStop(1, '#ea580c');
+      g.addColorStop(0.42, '#7c2d12');
+      g.addColorStop(0.7, '#ea580c');
+      g.addColorStop(1, '#facc15');
     }
     ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillRect(0, 0, 512, 256);
+
+    if (theme === 'grass' || theme === 'waterpark' || theme === 'ice') {
+      const sunGrad = ctx.createRadialGradient(256, 92, 6, 256, 92, 74);
+      sunGrad.addColorStop(0, 'rgba(255, 255, 240, 0.95)');
+      sunGrad.addColorStop(0.3, 'rgba(254, 240, 138, 0.5)');
+      sunGrad.addColorStop(1, 'rgba(254, 240, 138, 0)');
+      ctx.fillStyle = sunGrad;
+      ctx.fillRect(160, 0, 192, 180);
+    } else if (theme === 'space') {
+      const n1 = ctx.createRadialGradient(140, 90, 5, 140, 90, 100);
+      n1.addColorStop(0, 'rgba(232,121,249,0.38)');
+      n1.addColorStop(1, 'rgba(232,121,249,0)');
+      ctx.fillStyle = n1;
+      ctx.fillRect(0, 0, 300, 200);
+      const n2 = ctx.createRadialGradient(380, 120, 5, 380, 120, 100);
+      n2.addColorStop(0, 'rgba(34,211,238,0.35)');
+      n2.addColorStop(1, 'rgba(34,211,238,0)');
+      ctx.fillStyle = n2;
+      ctx.fillRect(240, 20, 272, 220);
+    }
+
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.mapping = THREE.EquirectangularReflectionMapping;
     return tex;
   }
 
   private createShadowTexture(): THREE.CanvasTexture {
     const [canvas, ctx] = makeCanvas(128, 128);
-    const g = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
-    g.addColorStop(0, 'rgba(0,0,0,0.88)');
-    g.addColorStop(0.55, 'rgba(0,0,0,0.48)');
+    const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
+    g.addColorStop(0, 'rgba(0,0,0,0.86)');
+    g.addColorStop(0.55, 'rgba(0,0,0,0.44)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(canvas);
+  }
+
+  private createGlowTexture(): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(128, 128);
+    const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+    g.addColorStop(0, 'rgba(255,255,255,0.95)');
+    g.addColorStop(0.32, 'rgba(255,245,160,0.55)');
+    g.addColorStop(1, 'rgba(255,220,80,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
     const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createBowlingPinTexture(): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(128, 256);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, 128, 256);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(0, 74, 128, 18);
+    ctx.fillRect(0, 104, 128, 14);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(0, 92, 128, 12);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createBeachBallTexture(): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(256, 128);
+    const cols = ['#ef4444', '#ffffff', '#3b82f6', '#ffffff', '#facc15', '#ffffff'];
+    const w = 256 / cols.length;
+    cols.forEach((c, i) => {
+      ctx.fillStyle = c;
+      ctx.fillRect(i * w, 0, w + 1, 128);
+    });
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   }
 
@@ -588,24 +884,24 @@ export class TextureGenerator {
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 3; i++) {
-      const y = 30 + i * 80;
+      const y = 16 + i * 84;
       ctx.fillStyle = i % 2 === 0 ? '#22d3ee' : '#fde047';
       ctx.beginPath();
-      ctx.moveTo(24, y + 60);
+      ctx.moveTo(20, y + 66);
       ctx.lineTo(128, y);
-      ctx.lineTo(232, y + 60);
-      ctx.lineTo(202, y + 60);
-      ctx.lineTo(128, y + 22);
-      ctx.lineTo(54, y + 60);
+      ctx.lineTo(236, y + 66);
+      ctx.lineTo(198, y + 66);
+      ctx.lineTo(128, y + 24);
+      ctx.lineTo(58, y + 66);
       ctx.closePath();
       ctx.fill();
     }
-    return finalizeTexture(canvas, 1, 1);
+    return finalizeTexture(canvas, 1, 1, true);
   }
 
   private createJumpPadTexture(): THREE.CanvasTexture {
     const [canvas, ctx] = makeCanvas(256, 256);
-    ctx.fillStyle = '#facc15';
+    ctx.fillStyle = '#fde047';
     ctx.fillRect(0, 0, 256, 256);
     ctx.strokeStyle = '#ef4444';
     ctx.lineWidth = 24;
@@ -615,13 +911,13 @@ export class TextureGenerator {
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 18;
     ctx.beginPath();
-    ctx.arc(128, 128, 50, 0, Math.PI * 2);
+    ctx.arc(128, 128, 52, 0, Math.PI * 2);
     ctx.stroke();
     ctx.fillStyle = '#ef4444';
     ctx.beginPath();
     ctx.arc(128, 128, 22, 0, Math.PI * 2);
     ctx.fill();
-    return finalizeTexture(canvas, 1, 1);
+    return finalizeTexture(canvas, 1, 1, true);
   }
 
   private createCheckerTexture(): THREE.CanvasTexture {
@@ -633,7 +929,7 @@ export class TextureGenerator {
         ctx.fillRect(x, y, sz, sz);
       }
     }
-    return finalizeTexture(canvas, 2, 1);
+    return finalizeTexture(canvas, 2, 1, true);
   }
 
   private createCheckpointTexture(): THREE.CanvasTexture {
@@ -645,44 +941,51 @@ export class TextureGenerator {
     ctx.strokeRect(18, 18, 220, 220);
     ctx.fillStyle = '#fde047';
     ctx.beginPath();
-    ctx.arc(128, 128, 52, 0, Math.PI * 2);
+    ctx.arc(128, 128, 56, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#0284c7';
     ctx.beginPath();
-    ctx.arc(128, 128, 28, 0, Math.PI * 2);
+    ctx.arc(128, 128, 30, 0, Math.PI * 2);
     ctx.fill();
-    return finalizeTexture(canvas, 1, 1);
+    return finalizeTexture(canvas, 1, 1, true);
   }
 
   private createLavaLakeTexture(): THREE.CanvasTexture {
     const [canvas, ctx] = makeCanvas(256, 256);
-    ctx.fillStyle = '#c2410c';
+    ctx.fillStyle = '#9a3412';
     ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 28; i++) {
       const cx = (i * 53) % 256;
       const cy = (i * 97) % 256;
-      const r = 18 + (i % 5) * 8;
-      ctx.fillStyle = i % 2 === 0 ? '#f97316' : '#facc15';
+      const r = 18 + (i % 5) * 9;
+      ctx.fillStyle = i % 3 === 0 ? '#fde047' : i % 2 === 0 ? '#f97316' : '#ea580c';
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
     }
-    return finalizeTexture(canvas, 12, 12);
+    return finalizeTexture(canvas, 12, 12, true);
   }
 
   public dispose(): void {
+    this.envRT?.dispose();
+    this.envRT = null;
     this.ballMatCache.forEach((m) => {
       m.map?.dispose();
+      m.bumpMap?.dispose();
       m.dispose();
     });
     this.trackTexCache.forEach((t) => t.dispose());
+    this.trackBumpCache.forEach((t) => t.dispose());
     this.sideTexCache.forEach((t) => t.dispose());
     this.skyTexCache.forEach((t) => t.dispose());
     this.shadowTexture.dispose();
+    this.glowTexture.dispose();
     this.boostTexture.dispose();
     this.jumpPadTexture.dispose();
     this.checkerTexture.dispose();
     this.checkpointTexture.dispose();
     this.lavaLakeTexture.dispose();
+    this.bowlingPinTexture.dispose();
+    this.beachBallTexture.dispose();
   }
 }

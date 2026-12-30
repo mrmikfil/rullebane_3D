@@ -54,7 +54,8 @@ export class CameraController {
     ballVel: { x: number; y: number; z: number },
     trackYaw: number,
     trackSlopeY: number,
-    rightStickX: number
+    rightStickX: number,
+    isBoosting = false
   ): void {
     // Allow gentle manual camera orbit with Xbox right stick
     if (Math.abs(rightStickX) > 0.05) {
@@ -112,6 +113,13 @@ export class CameraController {
 
     camera.position.set(this.smoothPos.x + sx, this.smoothPos.y + sy, this.smoothPos.z);
     camera.lookAt(this.smoothTarget);
+
+    // Smooth dynamic FOV kick on boosts for juicy sense of speed
+    const targetFov = isBoosting ? 71 : 62;
+    if (Math.abs(camera.fov - targetFov) > 0.1) {
+      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);
+      camera.updateProjectionMatrix();
+    }
   }
 
   public updateMenuOrbit(
