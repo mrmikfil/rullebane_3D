@@ -696,12 +696,19 @@ export function buildLevel(
   };
 
   for (const seg of definition.segments) {
-    if ((seg.kind === 'curve' || seg.kind === 'wave_hills') && seg.samples.length >= 2) {
+    if ((seg.kind === 'curve' || seg.kind === 's_curve' || seg.kind === 'wave_hills') && seg.samples.length >= 2) {
       // Single continuous ribbon mesh = ZERO overlapping seams or z-fighting!
       const yaws: number[] = [];
       for (let i = 0; i < seg.samples.length; i++) {
-        const t = i / (seg.samples.length - 1);
-        yaws.push(seg.startYaw + (seg.endYaw - seg.startYaw) * t);
+        if (seg.kind === 's_curve') {
+          // Compute exact local tangent yaw along S-curve samples
+          const prev = seg.samples[Math.max(0, i - 1)];
+          const next = seg.samples[Math.min(seg.samples.length - 1, i + 1)];
+          yaws.push(Math.atan2(-(next.x - prev.x), -(next.z - prev.z)));
+        } else {
+          const t = i / (seg.samples.length - 1);
+          yaws.push(seg.startYaw + (seg.endYaw - seg.startYaw) * t);
+        }
       }
       const { topGeo, sideGeo } = buildRibbonGeometry(seg.samples, yaws, seg.width, seg.thickness);
       built.trackGeometry(topGeo);
@@ -842,7 +849,46 @@ export function buildLevel(
           },
         });
       }
-    } else if (seg.kind === 'ramp_up' || seg.kind === 'ramp_down') {
+    } else if (seg.kind === 'drop_fall') {
+      // Dramatic cliff launch lip + lower cushioned catch deck with painted bullseye!
+      const f = forwardDir(seg.startYaw);
+      const gapLen = seg.gapLength ?? 3.6;
+      const landCenterDist = gapLen + seg.length * 0.5;
+      const dropY = seg.end.y;
+
+      // Painted golden launch warning lip at the top edge
+      const lipGeo = built.trackGeometry(new THREE.BoxGeometry(seg.width, 0.24, 0.7));
+      const lipMat = built.trackMaterial(
+        new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+      );
+      const lip = new THREE.Mesh(lipGeo, lipMat);
+      lip.position.set(seg.start.x - f.x * 0.35, seg.start.y + 0.04, seg.start.z - f.z * 0.35);
+      lip.rotation.y = seg.startYaw;
+      built.group.add(lip);
+
+      // Wide cushioned catch deck below
+      addDeckSlab(
+        seg.start.x + f.x * landCenterDist,
+        dropY,
+        seg.start.z + f.z * landCenterDist,
+        seg.width,
+        seg.length,
+        seg.thickness,
+        seg.startYaw,
+        0,
+        'both'
+      );
+
+      // Landing target decal pad on catch deck
+      const targetGeo = built.trackGeometry(new THREE.CylinderGeometry(2.4, 2.5, 0.08, 28));
+      const targetPad = new THREE.Mesh(targetGeo, jumpPadMat);
+      targetPad.position.set(
+        seg.start.x + f.x * (gapLen + 3.2),
+        dropY + 0.04,
+        seg.start.z + f.z * (gapLen + 3.2)
+      );
+      built.group.add(targetPad);
+    } else if (seg.kind === 'ramp_up' || seg.kind === 'ramp_down' || seg.kind === 'steep_hill_up' || seg.kind === 'steep_hill_down') {
       const horizLen = seg.length;
       const slopeLen = Math.hypot(horizLen, seg.elevationDelta);
       const pitch = Math.atan2(seg.elevationDelta, horizLen);
@@ -1357,6 +1403,152 @@ function buildObstacle(
         mesh.position.set(p.x, p.y, p.z);
       },
     });
+  } else if (obs.kind === 'pendulum') {
+    // Tall overhead gantry arch + swinging striped wrecking ball!
+    const g = new THREE.Group();
+    g.position.set(obs.position.x, obs.position.y, obs.position.z);
+    g.rotation.y = obs.yaw;
+
+    const frameMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.45, roughness: 0.35 })
+    );
+    const pillarH = 7.4;
+    const pillarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.28, 0.36, pillarH, 12));
+    const lp = new THREE.Mesh(pillarGeo, frameMat);
+    lp.position.set(-obs.width * 0.5, pillarH * 0.5, 0);
+    lp.castShadow = true;
+    const rp = new THREE.Mesh(pillarGeo, frameMat);
+    rp.position.set(obs.width * 0.5, pillarH * 0.5, 0);
+    rp.castShadow = true;
+    const beamGeo = built.trackGeometry(new THREE.BoxGeometry(obs.width + 0.9, 0.52, 0.52));
+    const beam = new THREE.Mesh(beamGeo, frameMat);
+    beam.position.set(0, pillarH, 0);
+    beam.castShadow = true;
+    g.add(lp, rp, beam);
+    built.group.add(g);
+
+    const pivotY = obs.position.y + pillarH;
+    const armLen = 5.95;
+    const ballRadius = 1.05;
+
+    const pivotGroup = new THREE.Group();
+    pivotGroup.position.set(obs.position.x, pivotY, obs.position.z);
+    pivotGroup.rotation.y = obs.yaw;
+
+    const rodGeo = built.trackGeometry(new THREE.CylinderGeometry(0.11, 0.11, armLen, 10));
+    const rod = new THREE.Mesh(rodGeo, frameMat);
+    rod.position.y = -armLen * 0.5;
+    pivotGroup.add(rod);
+
+    const sphereGeo = built.trackGeometry(new THREE.SphereGeometry(ballRadius, 24, 18));
+    const sphereMat = built.trackMaterial(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xef4444,
+        emissive: 0x7f1d1d,
+        emissiveIntensity: 0.25,
+        roughness: 0.18,
+        clearcoat: 0.9,
+      })
+    );
+    const wreckBall = new THREE.Mesh(sphereGeo, sphereMat);
+    wreckBall.position.y = -armLen;
+    wreckBall.castShadow = true;
+    pivotGroup.add(wreckBall);
+
+    // Bright yellow equatorial warning stripe on wrecking ball
+    const stripeGeo = built.trackGeometry(new THREE.TorusGeometry(ballRadius * 0.98, 0.08, 8, 24));
+    const stripeMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
+    const stripe = new THREE.Mesh(stripeGeo, stripeMat);
+    stripe.rotation.x = Math.PI / 2;
+    wreckBall.add(stripe);
+    built.group.add(pivotGroup);
+
+    const maxSwing = 0.78;
+    const getPos = (t: number) => {
+      const ang = Math.sin(t * obs.speed + obs.phase) * maxSwing;
+      const lat = Math.sin(ang) * armLen;
+      const dy = -Math.cos(ang) * armLen;
+      return {
+        x: obs.position.x + r.x * lat,
+        y: pivotY + dy,
+        z: obs.position.z + r.z * lat,
+        ang,
+      };
+    };
+
+    physics.addKinematicSphere(
+      obs.position.x,
+      pivotY - armLen,
+      obs.position.z,
+      ballRadius,
+      0.2,
+      0.65,
+      (t) => {
+        const p = getPos(t);
+        return { x: p.x, y: p.y, z: p.z };
+      }
+    );
+
+    built.kinematicVisuals.push({
+      mesh: pivotGroup,
+      update: (t: number) => {
+        const p = getPos(t);
+        pivotGroup.rotation.z = p.ang;
+      },
+    });
+  } else if (obs.kind === 'sliding_gate') {
+    // Two opposing glowing gate doors sliding symmetrically open & closed!
+    const doorW = obs.width * 0.42;
+    const geo = built.trackGeometry(new THREE.BoxGeometry(doorW, 1.9, 1.0));
+    const mat = built.trackMaterial(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xa855f7,
+        emissive: 0x6b21a8,
+        emissiveIntensity: 0.35,
+        roughness: 0.25,
+        clearcoat: 0.75,
+      })
+    );
+    const q = yawToQuat(obs.yaw, 0);
+
+    for (const side of [-1, 1]) {
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = true;
+      mesh.quaternion.copy(q);
+      built.group.add(mesh);
+
+      const getDoorPos = (t: number) => {
+        // Cycles cleanly between wide open gap and narrow challenge gap (never 100% impassable)
+        const wave = 0.5 + 0.5 * Math.sin(t * obs.speed + obs.phase);
+        const centerOffset = obs.width * 0.23 + wave * (obs.width * 0.34);
+        return {
+          x: obs.position.x + r.x * side * centerOffset,
+          y: obs.position.y,
+          z: obs.position.z + r.z * side * centerOffset,
+        };
+      };
+
+      physics.addKinematicBox(
+        obs.position.x + r.x * side * obs.width * 0.45,
+        obs.position.y,
+        obs.position.z + r.z * side * obs.width * 0.45,
+        doorW * 0.5,
+        0.95,
+        0.5,
+        0.2,
+        0.45,
+        { x: q.x, y: q.y, z: q.z, w: q.w },
+        getDoorPos
+      );
+
+      built.kinematicVisuals.push({
+        mesh,
+        update: (t: number) => {
+          const p = getDoorPos(t);
+          mesh.position.set(p.x, p.y, p.z);
+        },
+      });
+    }
   } else if (obs.kind === 'bowling_pins') {
     const rows = [
       { d: 0, offsets: [0] },

@@ -47,8 +47,12 @@ export type SegmentKind =
   | 'start'
   | 'straight'
   | 'curve'
+  | 's_curve'
   | 'ramp_up'
   | 'ramp_down'
+  | 'steep_hill_up'
+  | 'steep_hill_down'
+  | 'drop_fall'
   | 'bridge'
   | 'gap'
   | 'moving_platform_h'
@@ -57,6 +61,7 @@ export type SegmentKind =
   | 'split_path'
   | 'wave_hills'
   | 'pinball_zone'
+  | 'gauntlet'
   | 'checkpoint'
   | 'finish';
 
@@ -65,6 +70,8 @@ export type ObstacleKind =
   | 'boost_pad'
   | 'pusher_wall'
   | 'sweeper'
+  | 'pendulum'
+  | 'sliding_gate'
   | 'bowling_pins'
   | 'slalom_bumper';
 
@@ -123,8 +130,10 @@ export interface SegmentData {
   thickness: number;
   guardrails: 'both' | 'left' | 'right' | 'none';
   elevationDelta: number;
-  /** Optional gap distance before solid deck starts (for gap / moving_platform) */
+  /** Optional gap distance before solid deck starts (for gap / moving_platform / drop_fall) */
   gapLength?: number;
+  /** Optional vertical drop distance for drop_fall segments */
+  dropHeight?: number;
   /** Split path width offset for side branch */
   branchWidth?: number;
   /** Sub-steps for curved or ramp meshes (in world space, local tangent) */

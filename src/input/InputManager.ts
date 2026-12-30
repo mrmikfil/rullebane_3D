@@ -3,7 +3,12 @@ import type { InputMode } from '../types';
 export interface InputSnapshot {
   moveX: number; // -1 left, +1 right
   moveY: number; // -1 down/back, +1 up/forward
-  rightX: number; // camera orbit
+  rightX: number; // camera orbit X (legacy alias)
+  cameraOrbitX: number; // gamepad right stick X (-1..1)
+  cameraOrbitY: number; // gamepad right stick Y (-1..1)
+  cameraMouseDeltaX: number; // accumulated mouse pixels from RMB drag
+  cameraMouseDeltaY: number; // accumulated mouse pixels from RMB drag
+  cameraManualActive: boolean; // true while holding RMB or deflecting right stick
   jumpHeld: boolean;
   jumpJustPressed: boolean;
   resetJustPressed: boolean;
@@ -16,7 +21,7 @@ export interface InputSnapshot {
 }
 
 const LEFT_DEADZONE = 0.15;
-const RIGHT_DEADZONE = 0.2;
+const RIGHT_DEADZONE = 0.18;
 
 function applyRadialDeadzone(x: number, y: number, deadzone: number): { x: number; y: number } {
   const mag = Math.hypot(x, y);
@@ -62,12 +67,33 @@ export class InputManager {
   private jumpPointerIds = new Set<number>();
   private touchEnabledForPlaying = false;
 
+  // Manual camera orbit via right-click mouse drag
+  private rmbDragging = false;
+  private rmbPointerId: number | null = null;
+  private rmbLastX = 0;
+  private rmbLastY = 0;
+  private rmbDeltaX = 0;
+  private rmbDeltaY = 0;
+
   private boundKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
   private boundKeyUp = (e: KeyboardEvent) => this.handleKeyUp(e);
-  private boundBlur = () => this.keys.clear();
+  private boundBlur = () => {
+    this.keys.clear();
+    this.rmbDragging = false;
+    this.rmbPointerId = null;
+    this.rmbDeltaX = 0;
+    this.rmbDeltaY = 0;
+  };
+  private boundContextMenu = (e: MouseEvent) => {
+    if (e.target instanceof HTMLCanvasElement) {
+      e.preventDefault();
+    }
+  };
   private boundGamepadConnected = (e: GamepadEvent) => this.handleGamepadConnected(e);
   private boundGamepadDisconnected = (e: GamepadEvent) => this.handleGamepadDisconnected(e);
   private boundPointerDownGlobal = (e: PointerEvent) => this.handleGlobalPointer(e);
+  private boundPointerMoveGlobal = (e: PointerEvent) => this.handleGlobalPointerMove(e);
+  private boundPointerUpGlobal = (e: PointerEvent) => this.handleGlobalPointerUp(e);
 
   private boundStickDown = (e: PointerEvent) => this.handleStickDown(e);
   private boundStickMove = (e: PointerEvent) => this.handleStickMove(e);
@@ -79,9 +105,13 @@ export class InputManager {
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
     window.addEventListener('blur', this.boundBlur);
+    window.addEventListener('contextmenu', this.boundContextMenu);
     window.addEventListener('gamepadconnected', this.boundGamepadConnected);
     window.addEventListener('gamepaddisconnected', this.boundGamepadDisconnected);
     window.addEventListener('pointerdown', this.boundPointerDownGlobal, { passive: true });
+    window.addEventListener('pointermove', this.boundPointerMoveGlobal, { passive: true });
+    window.addEventListener('pointerup', this.boundPointerUpGlobal, { passive: true });
+    window.addEventListener('pointercancel', this.boundPointerUpGlobal, { passive: true });
   }
 
   public bindTouchElements(
@@ -150,6 +180,27 @@ export class InputManager {
       this.setMode('touch');
     } else if (e.pointerType === 'mouse' && this.inputMode === 'touch') {
       this.setMode('keyboard');
+    }
+    if (e.button === 2) {
+      this.rmbDragging = true;
+      this.rmbPointerId = e.pointerId;
+      this.rmbLastX = e.clientX;
+      this.rmbLastY = e.clientY;
+    }
+  }
+
+  private handleGlobalPointerMove(e: PointerEvent): void {
+    if (!this.rmbDragging || e.pointerId !== this.rmbPointerId) return;
+    this.rmbDeltaX += e.clientX - this.rmbLastX;
+    this.rmbDeltaY += e.clientY - this.rmbLastY;
+    this.rmbLastX = e.clientX;
+    this.rmbLastY = e.clientY;
+  }
+
+  private handleGlobalPointerUp(e: PointerEvent): void {
+    if (e.pointerId === this.rmbPointerId || e.button === 2) {
+      this.rmbDragging = false;
+      this.rmbPointerId = null;
     }
   }
 
@@ -298,12 +349,18 @@ export class InputManager {
     let moveX = 0;
     let moveY = 0;
     let rightX = 0;
+    let rightY = 0;
     let jumpHeld = this.jumpPointerIds.size > 0 || this.keys.has('Space');
     let jumpJustPressed = this.jumpQueued;
     let resetJustPressed = this.resetQueued;
     let pauseJustPressed = this.pauseQueued;
     let backJustPressed = this.backQueued;
     let confirmJustPressed = this.confirmQueued;
+
+    const cameraMouseDeltaX = this.rmbDeltaX;
+    const cameraMouseDeltaY = this.rmbDeltaY;
+    this.rmbDeltaX = 0;
+    this.rmbDeltaY = 0;
 
     this.jumpQueued = false;
     this.resetQueued = false;
@@ -341,7 +398,7 @@ export class InputManager {
         const right = applyRadialDeadzone(pad.axes[2] ?? 0, pad.axes[3] ?? 0, RIGHT_DEADZONE);
 
         const anyBtn = pad.buttons.some((b) => b.pressed);
-        if (Math.hypot(left.x, left.y) > 0.05 || Math.abs(right.x) > 0.05 || anyBtn) {
+        if (Math.hypot(left.x, left.y) > 0.05 || Math.hypot(right.x, right.y) > 0.05 || anyBtn) {
           this.onAnyUserGesture?.();
           this.setMode('gamepad');
         }
@@ -351,6 +408,7 @@ export class InputManager {
           moveY = -left.y; // stick up (negative axis) = forward (+moveY)
         }
         rightX = right.x;
+        rightY = right.y;
 
         const btnPressed = (idx: number) => Boolean(pad.buttons[idx]?.pressed);
         const btnJust = (idx: number) => btnPressed(idx) && !this.prevGpButtons[idx];
@@ -417,10 +475,18 @@ export class InputManager {
       moveY /= len;
     }
 
+    const cameraManualActive =
+      this.rmbDragging || Math.hypot(rightX, rightY) > 0.05;
+
     return {
       moveX,
       moveY,
       rightX,
+      cameraOrbitX: rightX,
+      cameraOrbitY: rightY,
+      cameraMouseDeltaX,
+      cameraMouseDeltaY,
+      cameraManualActive,
       jumpHeld,
       jumpJustPressed,
       resetJustPressed,
@@ -437,9 +503,13 @@ export class InputManager {
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
     window.removeEventListener('blur', this.boundBlur);
+    window.removeEventListener('contextmenu', this.boundContextMenu);
     window.removeEventListener('gamepadconnected', this.boundGamepadConnected);
     window.removeEventListener('gamepaddisconnected', this.boundGamepadDisconnected);
     window.removeEventListener('pointerdown', this.boundPointerDownGlobal);
+    window.removeEventListener('pointermove', this.boundPointerMoveGlobal);
+    window.removeEventListener('pointerup', this.boundPointerUpGlobal);
+    window.removeEventListener('pointercancel', this.boundPointerUpGlobal);
     window.removeEventListener('pointermove', this.boundStickMove);
     window.removeEventListener('pointerup', this.boundStickUp);
     window.removeEventListener('pointercancel', this.boundStickUp);

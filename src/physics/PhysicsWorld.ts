@@ -96,6 +96,27 @@ export class PhysicsWorld {
     return body;
   }
 
+  public addKinematicSphere(
+    cx: number,
+    cy: number,
+    cz: number,
+    radius: number,
+    friction = 0.25,
+    restitution = 0.55,
+    update?: KinematicEntry['update']
+  ): RAPIER.RigidBody {
+    const desc = RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(cx, cy, cz);
+    const body = this.world.createRigidBody(desc);
+    const colDesc = RAPIER.ColliderDesc.ball(radius)
+      .setFriction(friction)
+      .setRestitution(restitution);
+    this.world.createCollider(colDesc, body);
+    if (update) {
+      this.kinematics.push({ body, update });
+    }
+    return body;
+  }
+
   public addDynamicPin(
     cx: number,
     cy: number,

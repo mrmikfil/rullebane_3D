@@ -37,10 +37,14 @@ describe('LevelGenerator', () => {
             expect(Number.isFinite(seg.end.z)).toBe(true);
             expect(seg.thickness).toBeGreaterThanOrEqual(0.5);
             // Cumulative yaw stays within bounds so track never loops back onto itself
-            expect(Math.abs(seg.endYaw)).toBeLessThanOrEqual((63 * Math.PI) / 180);
+            expect(Math.abs(seg.endYaw)).toBeLessThanOrEqual((73 * Math.PI) / 180);
 
             if (seg.kind === 'gap' && seg.gapLength !== undefined) {
               expect(seg.gapLength).toBeLessThanOrEqual(maxJump * 0.7);
+            }
+            if (seg.kind === 'drop_fall' && seg.dropHeight !== undefined) {
+              expect(seg.dropHeight).toBeGreaterThanOrEqual(4.0);
+              expect(seg.dropHeight).toBeLessThanOrEqual(7.5);
             }
           }
 

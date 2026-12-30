@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { CameraController } from './CameraController';
+
+describe('CameraController manual orbit & auto-recenter', () => {
+  it('orbits horizontally with right-click drag and clamps pitch safely', () => {
+    const cam = new THREE.PerspectiveCamera(62, 16 / 9, 0.2, 400);
+    const ctrl = new CameraController();
+    const pos = new THREE.Vector3(0, 1, 0);
+    ctrl.reset(pos, 0);
+
+    ctrl.updatePlaying(cam, 1 / 60, pos, { x: 0, y: 0, z: 0 }, 0, 0, {
+      mouseDeltaX: 120,
+      mouseDeltaY: 9999,
+      manualActive: true,
+    });
+
+    expect(ctrl.manualYawOffset).toBeLessThan(-0.7);
+    expect(ctrl.manualPitchOffset).toBeLessThanOrEqual(0.62);
+  });
+
+  it('holds manual angle briefly when stationary, then recenters after idle timeout', () => {
+    const cam = new THREE.PerspectiveCamera(62, 16 / 9, 0.2, 400);
+    const ctrl = new CameraController();
+    const pos = new THREE.Vector3(0, 1, 0);
+    ctrl.reset(pos, 0);
+
+    // Orbit with Xbox right stick
+    ctrl.updatePlaying(cam, 0.5, pos, { x: 0, y: 0, z: 0 }, 0, 0, {
+      rightStickX: 1,
+      manualActive: true,
+    });
+    const heldYaw = ctrl.manualYawOffset;
+    expect(Math.abs(heldYaw)).toBeGreaterThan(0.5);
+
+    // Release while stationary for 1.0s — should hold manual look
+    for (let i = 0; i < 60; i++) {
+      ctrl.updatePlaying(cam, 1 / 60, pos, { x: 0, y: 0, z: 0 }, 0, 0, {});
+    }
+    expect(Math.abs(ctrl.manualYawOffset)).toBeCloseTo(Math.abs(heldYaw), 2);
+
+    // Wait past 2.4s idle timeout — should smoothly return toward 0
+    for (let i = 0; i < 200; i++) {
+      ctrl.updatePlaying(cam, 1 / 60, pos, { x: 0, y: 0, z: 0 }, 0, 0, {});
+    }
+    expect(Math.abs(ctrl.manualYawOffset)).toBeLessThan(0.15);
+  });
+
+  it('recenters promptly when the ball begins moving', () => {
+    const cam = new THREE.PerspectiveCamera(62, 16 / 9, 0.2, 400);
+    const ctrl = new CameraController();
+    const pos = new THREE.Vector3(0, 1, 0);
+    ctrl.reset(pos, 0);
+
+    ctrl.updatePlaying(cam, 0.4, pos, { x: 0, y: 0, z: 0 }, 0, 0, {
+      rightStickX: -1,
+      manualActive: true,
+    });
+    const initial = Math.abs(ctrl.manualYawOffset);
+    expect(initial).toBeGreaterThan(0.4);
+
+    for (let i = 0; i < 90; i++) {
+      ctrl.updatePlaying(cam, 1 / 60, pos, { x: 0, y: 0, z: -6 }, 0, 0, {
+        hasMoveInput: true,
+      });
+    }
+    expect(Math.abs(ctrl.manualYawOffset)).toBeLessThan(initial * 0.15);
+  });
+});

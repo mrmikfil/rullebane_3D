@@ -858,8 +858,15 @@ export class Game {
         bVel,
         nearest.nearestYaw,
         nearest.slopeY,
-        snap.rightX,
-        this.ball.isBoosting()
+        {
+          rightStickX: snap.cameraOrbitX,
+          rightStickY: snap.cameraOrbitY,
+          mouseDeltaX: snap.cameraMouseDeltaX,
+          mouseDeltaY: snap.cameraMouseDeltaY,
+          manualActive: snap.cameraManualActive,
+          hasMoveInput: Math.hypot(snap.moveX, snap.moveY) > 0.1,
+          isBoosting: this.ball.isBoosting(),
+        }
       );
 
       this.checkWorldInteractions(dt);

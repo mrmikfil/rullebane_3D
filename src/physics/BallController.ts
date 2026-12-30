@@ -339,9 +339,11 @@ export class BallController {
 
     const themeCfg = getThemeConfig(this.theme);
     const isIce = this.theme === 'ice';
-    const baseAccel = isIce ? (this.difficulty === 'easy' ? 28 : 22) : 34;
+    const baseAccel = isIce ? (this.difficulty === 'easy' ? 29 : 23) : 34;
+    // Gentle uphill climb assist so steep rollercoaster climbs always feel punchy!
+    const uphillBoost = this.isGrounded && vel.y > 0.35 ? 1.28 : 1.0;
     const airControl = 0.45;
-    const accel = this.isGrounded ? baseAccel : baseAccel * airControl;
+    const accel = (this.isGrounded ? baseAccel : baseAccel * airControl) * uphillBoost;
     const mass = this.body.mass();
 
     let fx = 0;
@@ -456,8 +458,8 @@ export class BallController {
     this.speed = Math.hypot(v.x, v.y, v.z);
     this.horizontalSpeed = Math.hypot(v.x, v.z);
 
-    // Dynamic death plane: >10 units below nearest track segment
-    const fell = this.respawnGraceTimer <= 0 && t.y < nearestTrackY - 10;
+    // Dynamic death plane: >11.5 units below nearest track segment (safely clears drop_fall segments!)
+    const fell = this.respawnGraceTimer <= 0 && t.y < nearestTrackY - 11.5;
     return { fell };
   }
 
