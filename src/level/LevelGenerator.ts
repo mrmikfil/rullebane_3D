@@ -186,6 +186,8 @@ export function generateLevel(options: {
       segKind === 'crumble_bridge' ||
       segKind === 'seesaw_bridge' ||
       segKind === 'stepped_drops' ||
+      segKind === 'elevator_lift' ||
+      segKind === 'sloped_halfpipe' ||
       segKind === 'moving_platform_h' ||
       segKind === 'moving_platform_v'
     ) {
@@ -328,6 +330,8 @@ export function generateLevel(options: {
           'curved_ramp_up',
           'curved_ramp_down',
           'stepped_drops',
+          'elevator_lift',
+          'sloped_halfpipe',
           'steep_hill_up',
           'steep_hill_down',
           'drop_fall',
@@ -358,6 +362,8 @@ export function generateLevel(options: {
             'curved_ramp_up',
             'curved_ramp_down',
             'stepped_drops',
+            'elevator_lift',
+            'sloped_halfpipe',
             'steep_hill_up',
             'steep_hill_down',
             'drop_fall',
@@ -390,6 +396,8 @@ export function generateLevel(options: {
             'curved_ramp_up',
             'curved_ramp_down',
             'stepped_drops',
+            'elevator_lift',
+            'sloped_halfpipe',
             'steep_hill_up',
             'steep_hill_down',
             'drop_fall',
@@ -472,8 +480,8 @@ export function generateLevel(options: {
       const candidate = segmentBag[attempt];
       if (candidate === prevKind || candidate === prevPrevKind) continue;
       if (
-        (candidate === 'ramp_up' || candidate === 'steep_hill_up' || candidate === 'curved_ramp_up') &&
-        cursor.y > 17
+        (candidate === 'ramp_up' || candidate === 'steep_hill_up' || candidate === 'curved_ramp_up' || candidate === 'elevator_lift') &&
+        cursor.y > 22
       ) {
         continue;
       }
@@ -483,7 +491,7 @@ export function generateLevel(options: {
           candidate === 'curved_ramp_down' ||
           candidate === 'drop_fall' ||
           candidate === 'stepped_drops') &&
-        cursor.y < -15
+        cursor.y < -18
       ) {
         continue;
       }
@@ -599,7 +607,7 @@ export function generateLevel(options: {
     let kind = drawNextSegmentKind();
 
     // Keep overall vertical altitude comfortably bounded (wider multi-story range!)
-    if ((kind === 'ramp_up' || kind === 'steep_hill_up' || kind === 'curved_ramp_up') && cursor.y > 17) {
+    if ((kind === 'ramp_up' || kind === 'steep_hill_up' || kind === 'curved_ramp_up' || kind === 'elevator_lift') && cursor.y > 22) {
       kind = layoutRng.chance(0.5) ? 'curved_ramp_down' : 'stepped_drops';
     }
     if (
@@ -608,9 +616,9 @@ export function generateLevel(options: {
         kind === 'curved_ramp_down' ||
         kind === 'drop_fall' ||
         kind === 'stepped_drops') &&
-      cursor.y < -15
+      cursor.y < -18
     ) {
-      kind = layoutRng.chance(0.5) ? 'curved_ramp_up' : 'steep_hill_up';
+      kind = layoutRng.chance(0.5) ? 'elevator_lift' : 'curved_ramp_up';
     }
 
     // Pre-segment collision guard: if straight ahead is blocked by an earlier winding branch, force an escape sharp_corner!
@@ -801,37 +809,44 @@ export function generateLevel(options: {
     }
 
     if (kind === 'zigzag_chicane') {
-      const legLen = 7.5;
-      const width = difficulty === 'easy' ? baseWidth : Math.max(3.6, baseWidth - 0.15);
-      const preferred: 1 | -1 = rng.chance(0.5) ? 1 : -1;
+      const legLen = 8.4;
+      const width = baseWidth; // seamless width match with adjacent segments!
+      const preferred: 1 | -1 = layoutRng.chance(0.5) ? 1 : -1;
       let builtZig = false;
       for (const dir of [preferred, (-preferred) as 1 | -1]) {
         const yaw1 = yaw;
-        const yaw2 = yaw + dir * 0.96; // sharp ~55° kink!
+        const yaw2 = yaw + dir * 0.92; // bold ~53° double kink with smooth chamfer fillets!
         const f1 = forwardDir(yaw1);
         const f2 = forwardDir(yaw2);
         const p0 = { ...cursor };
         const p1: Vec3 = { x: p0.x + f1.x * legLen, y: p0.y, z: p0.z + f1.z * legLen };
         const p2: Vec3 = { x: p1.x + f2.x * legLen, y: p0.y, z: p1.z + f2.z * legLen };
         const p3: Vec3 = { x: p2.x + f1.x * legLen, y: p0.y, z: p2.z + f1.z * legLen };
-        const lerpPt = (a: Vec3, b: Vec3, t: number): Vec3 => ({
-          x: a.x + (b.x - a.x) * t,
-          y: a.y + (b.y - a.y) * t,
-          z: a.z + (b.z - a.z) * t,
-        });
+        const fillet = 2.2;
+        const b1a: Vec3 = { x: p1.x - f1.x * fillet, y: p0.y, z: p1.z - f1.z * fillet };
+        const b1b: Vec3 = { x: p1.x + f2.x * fillet, y: p0.y, z: p1.z + f2.z * fillet };
+        const b2a: Vec3 = { x: p2.x - f2.x * fillet, y: p0.y, z: p2.z - f2.z * fillet };
+        const b2b: Vec3 = { x: p2.x + f1.x * fillet, y: p0.y, z: p2.z + f1.z * fillet };
+        const qBez = (a: Vec3, c: Vec3, b: Vec3, t: number): Vec3 => {
+          const mt = 1 - t;
+          return {
+            x: mt * mt * a.x + 2 * mt * t * c.x + t * t * b.x,
+            y: p0.y,
+            z: mt * mt * a.z + 2 * mt * t * c.z + t * t * b.z,
+          };
+        };
         const samples: Vec3[] = [
           p0,
-          lerpPt(p0, p1, 0.33),
-          lerpPt(p0, p1, 0.66),
-          lerpPt(p0, p1, 0.87),
-          p1,
-          lerpPt(p1, p2, 0.14),
-          lerpPt(p1, p2, 0.5),
-          lerpPt(p1, p2, 0.86),
-          p2,
-          lerpPt(p2, p3, 0.14),
-          lerpPt(p2, p3, 0.45),
-          lerpPt(p2, p3, 0.75),
+          { x: (p0.x + b1a.x) * 0.5, y: p0.y, z: (p0.z + b1a.z) * 0.5 },
+          b1a,
+          qBez(b1a, p1, b1b, 0.25),
+          qBez(b1a, p1, b1b, 0.5), // smooth bend 1 apex (idx 4)
+          qBez(b1a, p1, b1b, 0.75),
+          b1b,
+          b2a,
+          qBez(b2a, p2, b2b, 0.5), // smooth bend 2 apex (idx 8)
+          b2b,
+          { x: (b2b.x + p3.x) * 0.5, y: p0.y, z: (b2b.z + p3.z) * 0.5 },
           p3,
         ];
         if (
@@ -861,8 +876,7 @@ export function generateLevel(options: {
           });
           cursor = { ...p3 };
           totalLength += len;
-          // 4 guiding stars tracing the sharp Z racing line
-          for (const idx of [2, 4, 6, 8]) {
+          for (const idx of [2, 4, 7, 8]) {
             addStar({ x: samples[idx].x, y: p0.y + 1.2, z: samples[idx].z });
           }
           builtZig = true;
@@ -997,9 +1011,9 @@ export function generateLevel(options: {
         });
       }
     } else if (kind === 'drop_fall') {
-      // Thrilling vertical cliff drop onto a wide cushioned catch deck below!
-      const dropH = rng.range(4.6, 6.6); // safely within -11.5 death plane threshold!
-      const launchGap = difficulty === 'easy' ? rng.range(2.6, 3.6) : rng.range(3.2, 4.8);
+      // Dramatic tall cliff plunge onto a wide cushioned catch deck below!
+      const dropH = layoutRng.range(6.5, 9.8);
+      const launchGap = difficulty === 'easy' ? layoutRng.range(2.6, 3.6) : layoutRng.range(3.2, 4.8);
       const catchLen = 13;
       const seg = buildSegmentBase('drop_fall', catchLen, Math.max(baseWidth + 1.8, 8.8), -dropH, 0, launchGap);
       seg.dropHeight = dropH;
@@ -1032,6 +1046,78 @@ export function generateLevel(options: {
           y: seg.start.y - dropH * (frac * frac) + 1.35,
           z: seg.start.z + fBefore.z * (launchGap * frac + 0.6),
         });
+      }
+    } else if (kind === 'elevator_lift') {
+      // Smooth vertical elevator shaft carrying the ball high up to the next deck!
+      const liftHeight = layoutRng.range(7.2, 10.2);
+      const entryLen = 4.5;
+      const platLen = 6.2;
+      const shaftGap = 0.6;
+      const exitLen = 7.5;
+      const totalSpan = entryLen + shaftGap + platLen + shaftGap + exitLen;
+      const platWidth = difficulty === 'easy' ? 6.2 : difficulty === 'medium' ? 5.0 : 4.2;
+      const seg = buildSegmentBase('elevator_lift', exitLen, Math.max(baseWidth + 1.0, platWidth + 0.8), liftHeight, 0, totalSpan - exitLen);
+      const centerDist = entryLen + shaftGap + platLen * 0.5;
+      seg.elevator = {
+        origin: {
+          x: seg.start.x + fBefore.x * centerDist,
+          y: seg.start.y - BASE_THICKNESS * 0.5,
+          z: seg.start.z + fBefore.z * centerDist,
+        },
+        yaw: seg.startYaw,
+        width: platWidth,
+        length: platLen,
+        liftHeight,
+        speed: difficulty === 'easy' ? 0.52 : 0.66,
+        phase: 0,
+      };
+      // Sample smoothly along lower deck -> shaft -> upper exit deck
+      seg.samples = [
+        { ...seg.start },
+        { x: seg.start.x + fBefore.x * entryLen, y: seg.start.y, z: seg.start.z + fBefore.z * entryLen },
+        { x: seg.start.x + fBefore.x * centerDist, y: seg.start.y + liftHeight * 0.5, z: seg.start.z + fBefore.z * centerDist },
+        { x: seg.start.x + fBefore.x * (totalSpan - exitLen), y: seg.end.y, z: seg.start.z + fBefore.z * (totalSpan - exitLen) },
+        { ...seg.end },
+      ];
+      addStar({ x: seg.start.x + fBefore.x * centerDist, y: seg.start.y + 1.5, z: seg.start.z + fBefore.z * centerDist });
+      addStar({ x: seg.start.x + fBefore.x * centerDist, y: seg.start.y + liftHeight * 0.55 + 1.2, z: seg.start.z + fBefore.z * centerDist });
+      addStar({ x: seg.start.x + fBefore.x * (totalSpan - 3.2), y: seg.end.y + 1.3, z: seg.start.z + fBefore.z * (totalSpan - 3.2) });
+    } else if (kind === 'sloped_halfpipe') {
+      // Sweeping curved U-shaped skateboard bowl ramp sloping downhill or uphill!
+      const isUp = cursor.y < 14 && layoutRng.chance(0.45);
+      const deltaY = isUp ? layoutRng.range(4.2, 6.2) : -layoutRng.range(5.0, 7.2);
+      const len = layoutRng.range(20, 26);
+      const seg = buildSegmentBase('sloped_halfpipe', len, baseWidth + 2.4, deltaY, 0);
+      if (isUp) {
+        const pitch = Math.atan2(deltaY, len);
+        seg.obstacles.push({
+          id: `obs_${obsIdCounter++}`,
+          kind: 'boost_pad',
+          position: {
+            x: seg.start.x + fBefore.x * 2.8,
+            y: seg.start.y + (deltaY * 2.8) / len,
+            z: seg.start.z + fBefore.z * 2.8,
+          },
+          yaw: seg.startYaw,
+          pitch,
+          width: Math.min(3.5, seg.width * 0.5),
+          speed: 24,
+          phase: 0,
+          range: 0,
+        });
+      }
+      const wallSide = layoutRng.chance(0.5) ? 1 : -1;
+      for (const frac of [0.28, 0.55, 0.8]) {
+        const highWall = frac === 0.55;
+        const lat = highWall ? wallSide * (seg.width * 0.42) : -wallSide * (frac === 0.8 ? seg.width * 0.25 : 0);
+        addStar(
+          {
+            x: seg.start.x + fBefore.x * (len * frac) + rBefore.x * lat,
+            y: seg.start.y + deltaY * frac + (highWall ? 2.15 : 1.25),
+            z: seg.start.z + fBefore.z * (len * frac) + rBefore.z * lat,
+          },
+          highWall && megaStarsPlaced < 2 ? (megaStarsPlaced++, 5) : undefined
+        );
       }
     } else if (kind === 'trampoline_run') {
       // 3 chained spring trampolines suspended over the sky leading to a safe landing deck!
@@ -1459,18 +1545,48 @@ export function generateLevel(options: {
         addStar({ x: pt.x, y: pt.y + 1.35, z: pt.z });
       }
     } else if (kind === 'pinball_zone') {
-      // Extra-wide playful bumper arena with bonus stars in the middle!
+      // Extra-wide playful bumper arena with 5 VARIED formations chosen independently via obsRng!
       const len = 18;
-      const width = baseWidth + 3.4;
+      const width = baseWidth + 3.6;
       const seg = buildSegmentBase('pinball_zone', len, width, 0, 0);
       const dMid = len * 0.5;
-      const diamond: Array<[number, number]> = [
-        [0, -4.0],
-        [-2.8, 0],
-        [2.8, 0],
-        [0, 4.0],
-      ];
-      for (const [lat, along] of diamond) {
+      const formation = obsRng.int(0, 4);
+      let bumpers: Array<[number, number]> = [];
+      let starSpots: Array<[number, number]> = [];
+
+      if (formation === 0) {
+        // Zig-Zag Alley (5 staggered bumpers)
+        bumpers = [[-2.4, -5.0], [2.4, -2.4], [-2.2, 0.2], [2.4, 2.8], [-2.0, 5.2]];
+        starSpots = [[0.6, -3.7], [-0.4, -0.9], [0.5, 1.5]];
+      } else if (formation === 1) {
+        // Twin Gates + Center Pin
+        bumpers = [[-3.1, -3.8], [3.1, -3.8], [0, 0], [-3.1, 3.8], [3.1, 3.8]];
+        starSpots = [[0, -3.8], [-2.3, 0], [2.3, 0]];
+      } else if (formation === 2) {
+        // Pachinko Pyramid (1 - 2 - 3)
+        bumpers = [[0, -4.6], [-2.2, -0.4], [2.2, -0.4], [-3.4, 3.8], [0, 3.8], [3.4, 3.8]];
+        starSpots = [[-2.2, -3.0], [2.2, -3.0], [0, 1.5]];
+      } else if (formation === 3) {
+        // Scattered Arcade Cluster with guaranteed >= 2.7 spacing
+        for (let attempt = 0; attempt < 40 && bumpers.length < 5; attempt++) {
+          const lx = obsRng.range(-width * 0.34, width * 0.34);
+          const la = obsRng.range(-5.5, 5.5);
+          if (bumpers.every(([bx, ba]) => Math.hypot(bx - lx, ba - la) >= 2.75)) {
+            bumpers.push([lx, la]);
+          }
+        }
+        for (let si = 0; si < 3; si++) {
+          const sy = -3.6 + si * 3.6;
+          const sx = bumpers.some(([bx, ba]) => Math.hypot(bx, ba - sy) < 1.9) ? 2.1 : 0;
+          starSpots.push([sx, sy]);
+        }
+      } else {
+        // Wide Diamond with clear center Mega-Star!
+        bumpers = [[0, -4.8], [-3.3, 0], [3.3, 0], [0, 4.8]];
+        starSpots = [[0, 0], [-1.9, -2.5], [1.9, 2.5]];
+      }
+
+      for (const [lat, along] of bumpers) {
         seg.obstacles.push({
           id: `obs_${obsIdCounter++}`,
           kind: 'slalom_bumper',
@@ -1486,8 +1602,8 @@ export function generateLevel(options: {
           range: 0,
         });
       }
-      if (rng.chance(0.55)) {
-        const sideLat = (rng.chance(0.5) ? 1 : -1) * (width * 0.24);
+      if (obsRng.chance(0.55)) {
+        const sideLat = (obsRng.chance(0.5) ? 1 : -1) * (width * 0.24);
         seg.obstacles.push({
           id: `obs_${obsIdCounter++}`,
           kind: 'slow_zone',
@@ -1504,20 +1620,16 @@ export function generateLevel(options: {
         });
         slowZoneCount++;
       }
-      addStar({
-        x: seg.start.x + fBefore.x * dMid,
-        y: seg.start.y + 1.25,
-        z: seg.start.z + fBefore.z * dMid,
-      });
-      addStar({
-        x: seg.start.x + fBefore.x * (dMid - 2.1),
-        y: seg.start.y + 1.25,
-        z: seg.start.z + fBefore.z * (dMid - 2.1),
-      });
-      addStar({
-        x: seg.start.x + fBefore.x * (dMid + 2.1),
-        y: seg.start.y + 1.25,
-        z: seg.start.z + fBefore.z * (dMid + 2.1),
+      starSpots.forEach(([lat, along], idx) => {
+        if (bumpers.some(([bx, ba]) => Math.hypot(bx - lat, ba - along) < 1.8)) return;
+        addStar(
+          {
+            x: seg.start.x + fBefore.x * (dMid + along) + rBefore.x * lat,
+            y: seg.start.y + (idx === 0 && formation === 4 ? 1.5 : 1.25),
+            z: seg.start.z + fBefore.z * (dMid + along) + rBefore.z * lat,
+          },
+          idx === 0 && formation === 4 && megaStarsPlaced < 2 ? (megaStarsPlaced++, 5) : undefined
+        );
       });
     } else {
       // Straight segment populated independently via shuffled obsRng bag!
@@ -1725,29 +1837,30 @@ export function generateLevel(options: {
     }
   }
 
-  // Ensure every level has at least 1 powerup for extra fun
+  // Ensure every level has at least 1 powerup for extra fun (placed ON an actual track sample!)
   if (powerups.length === 0 && segments.length > 3) {
     const midSeg = segments[Math.floor(segments.length * 0.45)];
+    const midPt = midSeg.samples[Math.floor(midSeg.samples.length / 2)] ?? midSeg.mid;
     addPowerup(
-      { x: midSeg.mid.x, y: midSeg.mid.y + 1.25, z: midSeg.mid.z },
-      rng.pick(['magnet', 'giant', 'superjump'])
+      { x: midPt.x, y: midPt.y + 1.25, z: midPt.z },
+      rewardRng.pick(['magnet', 'giant', 'superjump'])
     );
   }
 
-  // Ensure star count stays nicely in the 15..30 range
+  // Ensure star count stays nicely in the 15..30 range (ALWAYS placed on an actual sample — zero unreachable stars!)
   const safeSegments = segments.filter(
-    (s) => s.kind === 'straight' || s.kind === 'curve' || s.kind === 'checkpoint'
+    (s) =>
+      (s.kind === 'straight' || s.kind === 'curve' || s.kind === 'checkpoint') &&
+      s.samples.length >= 3
   );
   while (stars.length < 16 && safeSegments.length > 0) {
-    const pickSeg = rng.pick(safeSegments);
-    const f = forwardDir(pickSeg.startYaw);
-    const r = rightDir(pickSeg.startYaw);
-    const dist = rng.range(2.5, Math.max(3, pickSeg.length - 2.5));
-    const lat = rng.range(-pickSeg.width * 0.28, pickSeg.width * 0.28);
+    const pickSeg = rewardRng.pick(safeSegments);
+    const idx = rewardRng.int(1, pickSeg.samples.length - 2);
+    const pt = pickSeg.samples[idx];
     addStar({
-      x: pickSeg.start.x + f.x * dist + r.x * lat,
-      y: pickSeg.start.y + 1.2,
-      z: pickSeg.start.z + f.z * dist + r.z * lat,
+      x: pt.x,
+      y: pt.y + 1.25,
+      z: pt.z,
     });
   }
   if (stars.length > 30) {

@@ -67,6 +67,7 @@ export type SegmentKind =
   | 'steep_hill_down'
   | 'drop_fall'
   | 'stepped_drops'
+  | 'elevator_lift'
   | 'trampoline_run'
   | 'crumble_bridge'
   | 'seesaw_bridge'
@@ -75,6 +76,7 @@ export type SegmentKind =
   | 'moving_platform_h'
   | 'moving_platform_v'
   | 'halfpipe'
+  | 'sloped_halfpipe'
   | 'split_path'
   | 'wave_hills'
   | 'pinball_zone'
@@ -178,6 +180,16 @@ export interface SegmentData {
   cornerDir?: 1 | -1;
   /** Exact terrace descriptors for stepped_drops segments */
   terraces?: Array<{ center: Vec3; yaw: number; width: number; length: number; lipPos: Vec3 }>;
+  /** Exact elevator shaft descriptor for elevator_lift segments */
+  elevator?: {
+    origin: Vec3;
+    yaw: number;
+    width: number;
+    length: number;
+    liftHeight: number;
+    speed: number;
+    phase: number;
+  };
   obstacles: ObstacleData[];
   movingPlatform?: MovingPlatformData;
   /** Bounding circle radius around midpoint for fast overlap checks */

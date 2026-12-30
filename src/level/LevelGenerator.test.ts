@@ -42,7 +42,7 @@ describe('LevelGenerator', () => {
             }
             if (seg.kind === 'drop_fall' && seg.dropHeight !== undefined) {
               expect(seg.dropHeight).toBeGreaterThanOrEqual(4.0);
-              expect(seg.dropHeight).toBeLessThanOrEqual(7.5);
+              expect(seg.dropHeight).toBeLessThanOrEqual(10.5);
             }
             if (seg.kind === 's_curve') {
               // C1 smooth seam: first step must stay nearly tangent to startYaw (no diagonal gap!)
@@ -90,6 +90,43 @@ describe('LevelGenerator', () => {
               }
             }
           }
+
+          // Strict reachability check: NO star may ever spawn below or far off the track!
+          for (const st of def.stars) {
+            let bestDistSq = Infinity;
+            let bestPtY = st.position.y;
+            let bestMaxH = 12;
+            let bestSegKind = '';
+            let bestSegIdx = -1;
+            for (const seg of def.segments) {
+              const maxH = seg.width * 0.65 + (seg.branchWidth ?? 0) + 5.5;
+              for (const pt of seg.samples) {
+                const dx = pt.x - st.position.x;
+                const dz = pt.z - st.position.z;
+                const d2 = dx * dx + dz * dz;
+                if (d2 < bestDistSq) {
+                  bestDistSq = d2;
+                  bestPtY = pt.y;
+                  bestMaxH = maxH;
+                  bestSegKind = seg.kind;
+                  bestSegIdx = seg.index;
+                }
+              }
+            }
+            expect(Math.sqrt(bestDistSq), `${def.seedString} star ${st.id} near seg ${bestSegIdx}:${bestSegKind}`).toBeLessThanOrEqual(bestMaxH);
+            // Allow vertical shaft / drop stars above the lowest floor of that segment (elevator_lift / drop_fall / stepped_drops)
+            const segObj = def.segments[bestSegIdx];
+            const minSegFloor =
+              bestSegKind === 'drop_fall' || bestSegKind === 'stepped_drops'
+                ? (segObj?.end.y ?? bestPtY)
+                : bestSegKind === 'elevator_lift'
+                  ? (segObj?.start.y ?? bestPtY)
+                  : bestPtY;
+            expect(
+              st.position.y,
+              `${def.seedString} star ${st.id} near seg ${bestSegIdx}:${bestSegKind} (ptY=${bestPtY.toFixed(2)}, minFloor=${minSegFloor.toFixed(2)})`
+            ).toBeGreaterThanOrEqual(Math.min(bestPtY, minSegFloor) - 0.5);
+          }
         }
       }
     }
@@ -111,6 +148,8 @@ describe('LevelGenerator', () => {
     let curvedUpCount = 0;
     let curvedDownCount = 0;
     let steppedCount = 0;
+    let elevatorCount = 0;
+    let slopedHalfpipeCount = 0;
     let tallCount = 0;
     let seesawCount = 0;
     let stomperCount = 0;
@@ -130,6 +169,8 @@ describe('LevelGenerator', () => {
         if (seg.kind === 'curved_ramp_up') curvedUpCount++;
         if (seg.kind === 'curved_ramp_down') curvedDownCount++;
         if (seg.kind === 'stepped_drops') steppedCount++;
+        if (seg.kind === 'elevator_lift') elevatorCount++;
+        if (seg.kind === 'sloped_halfpipe') slopedHalfpipeCount++;
         if (seg.kind === 'seesaw_bridge') seesawCount++;
         if (seg.obstacles.some((o) => o.kind === 'smash_stack')) smashCount++;
         if (seg.obstacles.some((o) => o.kind === 'tall_spinner')) tallCount++;
@@ -145,6 +186,8 @@ describe('LevelGenerator', () => {
     expect(curvedUpCount).toBeGreaterThan(0);
     expect(curvedDownCount).toBeGreaterThan(0);
     expect(steppedCount).toBeGreaterThan(0);
+    expect(elevatorCount).toBeGreaterThan(0);
+    expect(slopedHalfpipeCount).toBeGreaterThan(0);
     expect(tallCount).toBeGreaterThan(0);
     expect(seesawCount).toBeGreaterThan(0);
     expect(stomperCount).toBeGreaterThan(0);

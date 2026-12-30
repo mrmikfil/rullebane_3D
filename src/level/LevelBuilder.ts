@@ -1043,7 +1043,7 @@ export function buildLevel(
       sideMesh.receiveShadow = true;
       built.group.add(topMesh, sideMesh);
 
-      // Bright yellow hazard chevron marker posts BOLTED onto the outer rim of zigzag_chicane!
+      // Bright yellow hazard chevron marker posts BOLTED onto the OUTER rim of zigzag_chicane + SOLID colliders!
       if (seg.kind === 'zigzag_chicane' && seg.samples.length >= 10) {
         const postGeo = built.trackGeometry(new THREE.CylinderGeometry(0.15, 0.19, 2.35, 8));
         const postMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 }));
@@ -1051,15 +1051,18 @@ export function buildLevel(
         const capGeo = built.trackGeometry(new THREE.BoxGeometry(0.85, 0.85, 0.18));
         const capMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
         const kDir = seg.cornerDir ?? 1;
+        // Turning left (+kDir) bends toward -right, so OUTER edge of bend 1 is +kDir and bend 2 is -kDir!
         for (const [sIdx, sideSign] of [
-          [4, -kDir],
-          [8, kDir],
+          [4, kDir],
+          [8, -kDir],
         ] as Array<[number, number]>) {
           const pt = seg.samples[sIdx];
           const prev = seg.samples[sIdx - 1];
           const next = seg.samples[sIdx + 1];
           const tYaw = Math.atan2(-(next.x - prev.x), -(next.z - prev.z));
           const rt = rightDir(tYaw);
+          const sx = pt.x + rt.x * sideSign * (seg.width * 0.5 - 0.14);
+          const sz = pt.z + rt.z * sideSign * (seg.width * 0.5 - 0.14);
           const sign = new THREE.Group();
           const pole = new THREE.Mesh(postGeo, postMat);
           pole.position.y = 0.92;
@@ -1069,13 +1072,11 @@ export function buildLevel(
           board.position.y = 2.15;
           board.rotation.z = Math.PI / 4;
           sign.add(pole, foot, board);
-          sign.position.set(
-            pt.x + rt.x * sideSign * (seg.width * 0.5 - 0.22),
-            pt.y,
-            pt.z + rt.z * sideSign * (seg.width * 0.5 - 0.22)
-          );
+          sign.position.set(sx, pt.y, sz);
           sign.rotation.y = tYaw;
           built.group.add(sign);
+          // Solid cylinder collider so the ball bounces off cleanly and NEVER clips through the post!
+          physics.addStaticCylinder(sx, pt.y + 1.1, sz, 1.15, 0.24, 0.3, 0.35);
         }
       }
 
@@ -1464,66 +1465,256 @@ export function buildLevel(
         pitch,
         seg.guardrails
       );
-    } else if (seg.kind === 'halfpipe') {
-      addDeckSlab(seg.mid.x, seg.mid.y, seg.mid.z, seg.width, seg.length, seg.thickness, seg.startYaw, 0, 'none');
-      const r = rightDir(seg.startYaw);
-      const f = forwardDir(seg.startYaw);
-      const bankW = 3.2;
-      const bankT = 0.8;
-      const bankAngle = 0.58;
-      for (const s of [-1, 1]) {
-        const bankGeo = built.trackGeometry(new THREE.BoxGeometry(bankW, bankT, seg.length));
-        const bankMesh = new THREE.Mesh(bankGeo, guardrailMat);
-        bankMesh.receiveShadow = true;
-        bankMesh.castShadow = true;
-        // Positive Z-roll on right wall (s = +1) tilts outer edge UP into a true U-shaped halfpipe!
-        const euler = new THREE.Euler(0, seg.startYaw, s * bankAngle, 'YXZ');
-        const bq = new THREE.Quaternion().setFromEuler(euler);
-        // Position inner-top corner flush (0.12 tucked inside deck edge) so ZERO gap exists underneath
-        const lat =
-          s *
-          (seg.width * 0.5 -
-            0.12 +
-            bankW * 0.5 * Math.cos(bankAngle) +
-            bankT * 0.5 * Math.sin(bankAngle));
-        const bx = seg.mid.x + r.x * lat;
-        const by =
-          seg.mid.y + bankW * 0.5 * Math.sin(bankAngle) - bankT * 0.5 * Math.cos(bankAngle);
-        const bz = seg.mid.z + r.z * lat;
-        bankMesh.position.set(bx, by, bz);
-        bankMesh.quaternion.copy(bq);
-        built.group.add(bankMesh);
+    } else if (seg.kind === 'elevator_lift' && seg.elevator) {
+      // Smooth vertical elevator shaft with dwell pauses at top & bottom + steel guide rails!
+      const el = seg.elevator;
+      const f = forwardDir(el.yaw);
+      const r = rightDir(el.yaw);
+      const entryLen = 4.5;
+      const exitLen = seg.length;
+      const totalSpan = entryLen + 0.6 + el.length + 0.6 + exitLen;
 
-        physics.addStaticBox(
-          bx,
-          by,
-          bz,
-          bankW * 0.5,
-          bankT * 0.5,
-          seg.length * 0.5 + 0.08,
-          { x: bq.x, y: bq.y, z: bq.z, w: bq.w },
-          theme.friction,
-          0.1
+      // Lower entry deck
+      addDeckSlab(
+        seg.start.x + f.x * (entryLen * 0.5),
+        seg.start.y,
+        seg.start.z + f.z * (entryLen * 0.5),
+        seg.width,
+        entryLen,
+        seg.thickness,
+        el.yaw,
+        0,
+        definition.difficulty === 'hard' ? 'none' : 'both'
+      );
+      // Upper exit deck
+      addDeckSlab(
+        seg.start.x + f.x * (totalSpan - exitLen * 0.5),
+        seg.end.y,
+        seg.start.z + f.z * (totalSpan - exitLen * 0.5),
+        seg.width,
+        exitLen,
+        seg.thickness,
+        el.yaw,
+        0,
+        definition.difficulty === 'hard' ? 'none' : 'both'
+      );
+
+      // Vertical elevator guide rails cleanly outside both shaft edges
+      const railH = el.liftHeight + 4.4;
+      const railGeo = built.trackGeometry(new THREE.BoxGeometry(0.36, railH, 0.36));
+      const railMat = built.trackMaterial(
+        new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.55, roughness: 0.38 })
+      );
+      for (const s of [-1, 1]) {
+        const rail = new THREE.Mesh(railGeo, railMat);
+        rail.position.set(
+          el.origin.x + r.x * s * (el.width * 0.5 + 0.55),
+          seg.start.y + el.liftHeight * 0.5 + 1.0,
+          el.origin.z + r.z * s * (el.width * 0.5 + 0.55)
         );
+        rail.rotation.y = el.yaw;
+        built.group.add(rail);
       }
 
-      // Festive glowing rainbow speed arches over the halfpipe!
-      const archGeo = built.trackGeometry(new THREE.TorusGeometry(seg.width * 0.56, 0.24, 12, 32, Math.PI));
-      const archColors = [0xf43f5e, 0xfacc15, 0x22d3ee];
-      for (let ai = 0; ai < 3; ai++) {
-        const d = seg.length * (0.2 + ai * 0.3);
-        const archMat = built.trackMaterial(
+      // Glowing kinematic elevator platform with smooth 1.4s dwell at bottom & top!
+      const pGeo = built.trackGeometry(new THREE.BoxGeometry(el.width, seg.thickness, el.length));
+      const pMesh = new THREE.Mesh(pGeo, platformMat);
+      const trimGeo = built.trackGeometry(new THREE.BoxGeometry(el.width + 0.22, 0.2, el.length + 0.22));
+      const trimMat = built.trackMaterial(
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.65 })
+      );
+      const trim = new THREE.Mesh(trimGeo, trimMat);
+      trim.position.y = seg.thickness * 0.38;
+      pMesh.add(trim);
+      const q = yawToQuat(el.yaw, 0);
+      pMesh.quaternion.copy(q);
+      pMesh.receiveShadow = true;
+      pMesh.castShadow = true;
+      built.group.add(pMesh);
+
+      const getElevPos = (t: number) => {
+        const cycle = 8.4 / Math.max(0.4, el.speed / 0.55);
+        const u = (((t + el.phase) % cycle) + cycle) % cycle / cycle;
+        // 0..0.18 wait at bottom, 0.18..0.48 smooth up, 0.48..0.68 wait at top, 0.68..1.0 smooth down
+        let k = 0;
+        if (u < 0.18) k = 0;
+        else if (u < 0.48) {
+          const s = (u - 0.18) / 0.3;
+          k = s * s * (3 - 2 * s);
+        } else if (u < 0.68) k = 1;
+        else {
+          const s = (u - 0.68) / 0.32;
+          k = 1 - s * s * (3 - 2 * s);
+        }
+        return { x: el.origin.x, y: el.origin.y + k * el.liftHeight, z: el.origin.z };
+      };
+
+      physics.addKinematicBox(
+        el.origin.x,
+        el.origin.y,
+        el.origin.z,
+        el.width * 0.5,
+        seg.thickness * 0.5,
+        el.length * 0.5,
+        0.95,
+        0.04,
+        { x: q.x, y: q.y, z: q.z, w: q.w },
+        getElevPos
+      );
+      built.kinematicVisuals.push({
+        mesh: pMesh,
+        update: (t: number) => {
+          const p = getElevPos(t);
+          pMesh.position.set(p.x, p.y, p.z);
+        },
+      });
+    } else if (seg.kind === 'halfpipe' || seg.kind === 'sloped_halfpipe') {
+      // Smooth curved U-shaped skateboard halfpipe bowl (supports BOTH flat AND sloped ramps!)
+      const r = rightDir(seg.startYaw);
+      const f = forwardDir(seg.startYaw);
+      const totalW = seg.width + 5.0;
+      const halfSpan = totalW * 0.5;
+      const flatRatio = 0.36;
+      const bowlH = 2.65;
+      const cols = 9;
+      const steps = 10;
+      const slopeLen = Math.hypot(seg.length, seg.elevationDelta);
+      const pitch = Math.atan2(seg.elevationDelta, seg.length);
+
+      const profileY = (u: number): number => {
+        const a = Math.abs(u);
+        if (a <= flatRatio) return 0;
+        const k = (a - flatRatio) / (1 - flatRatio);
+        return bowlH * k * k;
+      };
+
+      const posArr: number[] = [];
+      const uvArr: number[] = [];
+      const idxArr: number[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const cx = seg.start.x + (seg.end.x - seg.start.x) * t;
+        const cy = seg.start.y + seg.elevationDelta * t;
+        const cz = seg.start.z + (seg.end.z - seg.start.z) * t;
+        for (let j = 0; j < cols; j++) {
+          const u = -1 + (2 * j) / (cols - 1);
+          const lat = u * halfSpan;
+          const vy = profileY(u);
+          posArr.push(cx + r.x * lat, cy + vy, cz + r.z * lat);
+          uvArr.push((u + 1) * 0.5, t * (slopeLen / 9));
+        }
+      }
+      for (let i = 0; i < steps; i++) {
+        for (let j = 0; j < cols - 1; j++) {
+          const a = i * cols + j;
+          const b = a + 1;
+          const c = a + cols;
+          const d = c + 1;
+          idxArr.push(a, b, c, b, d, c);
+        }
+      }
+      const bowlGeo = built.trackGeometry(new THREE.BufferGeometry());
+      bowlGeo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+      bowlGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
+      bowlGeo.setIndex(idxArr);
+      bowlGeo.computeVertexNormals();
+      const bowlMesh = new THREE.Mesh(
+        bowlGeo,
+        built.trackMaterial(
           new THREE.MeshStandardMaterial({
-            color: archColors[ai % archColors.length],
-            emissive: archColors[ai % archColors.length],
-            emissiveIntensity: 0.45,
-            roughness: 0.25,
+            map: textures.getTrackTexture(definition.theme),
+            side: THREE.DoubleSide,
+            roughness: 0.36,
+            metalness: 0.08,
           })
+        )
+      );
+      bowlMesh.receiveShadow = true;
+      bowlMesh.castShadow = true;
+      built.group.add(bowlMesh);
+
+      // Colored lip trim rails along the top rims of the skateboard bowl!
+      const lipGeo = built.trackGeometry(new THREE.BoxGeometry(0.45, 0.38, slopeLen));
+      const lipMat = built.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          color: seg.kind === 'sloped_halfpipe' ? 0x22d3ee : theme.accentColor,
+          emissive: seg.kind === 'sloped_halfpipe' ? 0x0891b2 : 0x000000,
+          emissiveIntensity: seg.kind === 'sloped_halfpipe' ? 0.5 : 0,
+        })
+      );
+      const qLong = yawToQuat(seg.startYaw, pitch);
+      for (const s of [-1, 1]) {
+        const lip = new THREE.Mesh(lipGeo, lipMat);
+        lip.position.set(
+          seg.mid.x + r.x * s * halfSpan,
+          seg.mid.y + bowlH - 0.1,
+          seg.mid.z + r.z * s * halfSpan
         );
-        const arch = new THREE.Mesh(archGeo, archMat);
-        arch.position.set(seg.start.x + f.x * d, seg.start.y + 1.0, seg.start.z + f.z * d);
-        arch.rotation.y = seg.startYaw;
-        built.group.add(arch);
+        lip.quaternion.copy(qLong);
+        built.group.add(lip);
+      }
+
+      // Smooth multi-panel Rapier static physics colliders matching the curved bowl cross-section!
+      const friction =
+        definition.difficulty === 'easy' && definition.theme === 'ice' ? 0.45 : theme.friction;
+      const flatW = totalW * flatRatio + 0.45;
+      const floorQ = yawToQuat(seg.startYaw, pitch);
+      const floorUp = new THREE.Vector3(0, 1, 0).applyQuaternion(floorQ);
+      const fc = new THREE.Vector3(seg.mid.x, seg.mid.y, seg.mid.z).addScaledVector(floorUp, -0.5);
+      physics.addStaticBox(fc.x, fc.y, fc.z, flatW * 0.5, 0.5, slopeLen * 0.5 + 0.15, { x: floorQ.x, y: floorQ.y, z: floorQ.z, w: floorQ.w }, friction, 0.08);
+
+      const wallBands: Array<{ latStart: number; latEnd: number; yStart: number; yEnd: number }> = [
+        { latStart: totalW * flatRatio * 0.5, latEnd: halfSpan * 0.68, yStart: 0, yEnd: profileY(0.68) },
+        { latStart: halfSpan * 0.68, latEnd: halfSpan, yStart: profileY(0.68), yEnd: bowlH },
+      ];
+      for (const s of [-1, 1]) {
+        for (const band of wallBands) {
+          const dw = band.latEnd - band.latStart;
+          const dh = band.yEnd - band.yStart;
+          const bw = Math.hypot(dw, dh) + 0.3;
+          const roll = s * Math.atan2(dh, dw);
+          const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, seg.startYaw, roll, 'YXZ'));
+          const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+          const latMid = s * (band.latStart + band.latEnd) * 0.5;
+          const yMid = (band.yStart + band.yEnd) * 0.5;
+          const p = new THREE.Vector3(
+            seg.mid.x + r.x * latMid,
+            seg.mid.y + yMid,
+            seg.mid.z + r.z * latMid
+          ).addScaledVector(up, -0.4);
+          physics.addStaticBox(
+            p.x,
+            p.y,
+            p.z,
+            bw * 0.5,
+            0.4,
+            slopeLen * 0.5 + 0.15,
+            { x: q.x, y: q.y, z: q.z, w: q.w },
+            friction,
+            0.08
+          );
+        }
+      }
+
+      // Festive glowing rainbow speed arches overhead on flat halfpipes!
+      if (seg.kind === 'halfpipe') {
+        const archGeo = built.trackGeometry(new THREE.TorusGeometry(halfSpan * 0.96, 0.24, 12, 32, Math.PI));
+        const archColors = [0xf43f5e, 0xfacc15, 0x22d3ee];
+        for (let ai = 0; ai < 3; ai++) {
+          const d = seg.length * (0.2 + ai * 0.3);
+          const archMat = built.trackMaterial(
+            new THREE.MeshStandardMaterial({
+              color: archColors[ai % archColors.length],
+              emissive: archColors[ai % archColors.length],
+              emissiveIntensity: 0.45,
+              roughness: 0.25,
+            })
+          );
+          const arch = new THREE.Mesh(archGeo, archMat);
+          arch.position.set(seg.start.x + f.x * d, seg.start.y + bowlH, seg.start.z + f.z * d);
+          arch.rotation.y = seg.startYaw;
+          built.group.add(arch);
+        }
       }
     } else if (seg.kind === 'split_path') {
       // Main track
@@ -1670,13 +1861,24 @@ export function buildLevel(
         signGroup.add(top, bot);
       }
       signGroup.add(lp, rp, lf, rf, board);
-      signGroup.position.set(
-        cornerCenter.x + fIn.x * (w * 0.5 - 0.18),
-        cornerCenter.y,
-        cornerCenter.z + fIn.z * (w * 0.5 - 0.18)
-      );
+      const sxBase = cornerCenter.x + fIn.x * (w * 0.5 - 0.18);
+      const szBase = cornerCenter.z + fIn.z * (w * 0.5 - 0.18);
+      signGroup.position.set(sxBase, cornerCenter.y, szBase);
       signGroup.rotation.y = seg.startYaw;
       built.group.add(signGroup);
+      // Solid cylinder colliders on BOTH sharp_corner signpost poles so the ball never clips through!
+      const rIn = rightDir(seg.startYaw);
+      for (const s of [-1, 1]) {
+        physics.addStaticCylinder(
+          sxBase + rIn.x * s * lpX,
+          cornerCenter.y + 1.2,
+          szBase + rIn.z * s * lpX,
+          1.4,
+          0.22,
+          0.3,
+          0.35
+        );
+      }
     } else if (seg.kind === 'stepped_drops' && seg.terraces) {
       // Descending staggered terrace decks with exact-width golden drop launch strips!
       const lipMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
@@ -1822,27 +2024,78 @@ export function buildLevel(
     });
   }
 
-  // Grand Finish Portal
+  // Grand Victory Arena Finish Portal!
   const fp = definition.finishPosition;
   const fGroup = new THREE.Group();
   fGroup.position.set(fp.x, fp.y, fp.z);
   fGroup.rotation.y = definition.finishYaw;
 
-  const pillarGeo = built.trackGeometry(new THREE.BoxGeometry(1.1, 6.2, 1.1));
+  const goldTrimMat = built.trackMaterial(
+    new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.45,
+      metalness: 0.78,
+      roughness: 0.2,
+    })
+  );
+  const carpetMat = built.trackMaterial(
+    new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.55 })
+  );
+  // Red-and-gold victory carpet strip leading into the arch!
+  const carpetGeo = built.trackGeometry(new THREE.BoxGeometry(3.6, 0.06, 8.2));
+  const carpet = new THREE.Mesh(carpetGeo, carpetMat);
+  carpet.position.set(0, 0.03, 3.6);
+  const trimEdgeGeo = built.trackGeometry(new THREE.BoxGeometry(0.24, 0.07, 8.2));
+  for (const s of [-1, 1]) {
+    const te = new THREE.Mesh(trimEdgeGeo, goldTrimMat);
+    te.position.set(s * 1.9, 0.035, 3.6);
+    fGroup.add(te);
+  }
+  fGroup.add(carpet);
+
+  // Grand twin victory towers with golden trophy crystal finials!
+  const pillarGeo = built.trackGeometry(new THREE.BoxGeometry(1.3, 6.8, 1.3));
+  const finialGeo = built.trackGeometry(new THREE.OctahedronGeometry(0.75, 0));
   const leftPillar = new THREE.Mesh(pillarGeo, checkerMat);
-  leftPillar.position.set(-3.7, 3.1, 0);
+  leftPillar.position.set(-3.9, 3.4, 0);
   leftPillar.castShadow = true;
   const rightPillar = new THREE.Mesh(pillarGeo, checkerMat);
-  rightPillar.position.set(3.7, 3.1, 0);
+  rightPillar.position.set(3.9, 3.4, 0);
   rightPillar.castShadow = true;
-  const topArchGeo = built.trackGeometry(new THREE.BoxGeometry(9.2, 1.25, 1.4));
+  const capGeo = built.trackGeometry(new THREE.BoxGeometry(1.65, 0.45, 1.65));
+  for (const sx of [-3.9, 3.9]) {
+    const cap = new THREE.Mesh(capGeo, goldTrimMat);
+    cap.position.set(sx, 7.0, 0);
+    const fin = new THREE.Mesh(finialGeo, goldTrimMat);
+    fin.position.set(sx, 8.0, 0);
+    fGroup.add(cap, fin);
+  }
+  const topArchGeo = built.trackGeometry(new THREE.BoxGeometry(9.8, 1.35, 1.55));
   const topArch = new THREE.Mesh(topArchGeo, checkerMat);
-  topArch.position.set(0, 6.3, 0);
+  topArch.position.set(0, 6.5, 0);
   topArch.castShadow = true;
   fGroup.add(leftPillar, rightPillar, topArch);
 
-  // Festive colorful pennant flags draped along the finish arch!
+  // Golden perimeter trim along back & side plaza edges + 4 festive corner flagpoles!
   const flagColors = [0xef4444, 0xfacc15, 0x22c55e, 0x38bdf8, 0xa855f7, 0xf97316];
+  const poleGeo = built.trackGeometry(new THREE.CylinderGeometry(0.08, 0.1, 4.4, 8));
+  const poleMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.4, roughness: 0.35 }));
+  const flagGeo = built.trackGeometry(new THREE.BoxGeometry(1.3, 0.78, 0.08));
+  [
+    [-4.8, -5.8],
+    [4.8, -5.8],
+    [-4.8, 5.2],
+    [4.8, 5.2],
+  ].forEach(([fx, fz], idx) => {
+    const p = new THREE.Mesh(poleGeo, poleMat);
+    p.position.set(fx, 2.2, fz);
+    const fl = new THREE.Mesh(flagGeo, built.trackMaterial(new THREE.MeshBasicMaterial({ color: flagColors[idx % flagColors.length] })));
+    fl.position.set(fx + (fx < 0 ? 0.68 : -0.68), 3.9, fz);
+    fGroup.add(p, fl);
+  });
+
+  // Festive colorful pennant flags draped along the finish arch!
   const pennantGeo = built.trackGeometry(new THREE.ConeGeometry(0.42, 0.92, 4));
   pennantGeo.rotateX(Math.PI);
   for (let fi = 0; fi < 7; fi++) {
@@ -1850,7 +2103,7 @@ export function buildLevel(
       new THREE.MeshBasicMaterial({ color: flagColors[fi % flagColors.length] })
     );
     const pen = new THREE.Mesh(pennantGeo, fMat);
-    pen.position.set(-3.0 + fi * 1.0, 5.45, 0.72);
+    pen.position.set(-3.0 + fi * 1.0, 5.55, 0.8);
     fGroup.add(pen);
   }
 
@@ -1858,12 +2111,12 @@ export function buildLevel(
   const finQ = yawToQuat(definition.finishYaw, 0);
   for (const s of [-1, 1]) {
     physics.addStaticBox(
-      fp.x + finR.x * s * 3.7,
-      fp.y + 3.1,
-      fp.z + finR.z * s * 3.7,
-      0.55,
-      3.1,
-      0.55,
+      fp.x + finR.x * s * 3.9,
+      fp.y + 3.4,
+      fp.z + finR.z * s * 3.9,
+      0.65,
+      3.4,
+      0.65,
       { x: finQ.x, y: finQ.y, z: finQ.z, w: finQ.w },
       0.3,
       0.25
@@ -1901,20 +2154,23 @@ export function buildLevel(
   fGroup.add(beacon);
   built.finishBeacon = beacon;
 
-  // Non-clipping finish ring (bottom edge at 2.95 - 2.45 - 0.24 = +0.26 above checkered plaza)
-  const goalTrophyGeo = built.trackGeometry(new THREE.TorusGeometry(2.45, 0.24, 16, 40));
-  const goalTrophyMat = built.trackMaterial(
+  // Dual concentric glowing finish rings (bottom edge clears plaza cleanly!)
+  const goalTrophyGeo = built.trackGeometry(new THREE.TorusGeometry(2.55, 0.24, 16, 40));
+  const goalRing = new THREE.Mesh(goalTrophyGeo, goldTrimMat);
+  goalRing.position.set(0, 3.05, 0);
+  const innerRingGeo = built.trackGeometry(new THREE.TorusGeometry(1.98, 0.14, 12, 32));
+  const innerRingMat = built.trackMaterial(
     new THREE.MeshStandardMaterial({
-      color: 0xfacc15,
-      emissive: 0xea580c,
-      emissiveIntensity: 0.55,
-      metalness: 0.85,
-      roughness: 0.18,
+      color: 0x22d3ee,
+      emissive: 0x06b6d4,
+      emissiveIntensity: 0.72,
     })
   );
-  const goalRing = new THREE.Mesh(goalTrophyGeo, goalTrophyMat);
-  goalRing.position.set(0, 2.95, 0);
-  fGroup.add(goalRing);
+  const innerRing = new THREE.Mesh(innerRingGeo, innerRingMat);
+  innerRing.position.set(0, 3.05, 0);
+  built.animatedProps.push({ obj: innerRing, baseY: 3.05, phase: 0, speed: 0, bobAmp: 0, spinZ: -1.35 });
+  built.animatedProps.push({ obj: goalRing, baseY: 3.05, phase: 0, speed: 0, bobAmp: 0, spinZ: 0.75 });
+  fGroup.add(goalRing, innerRing);
   built.group.add(fGroup);
 
   // Collectible stars (plus rare golden-rose Mega-Stars worth 5!)
@@ -2877,18 +3133,34 @@ function createWindmill(built: BuiltLevel): THREE.Group {
   roof.position.y = 6.3;
   g.add(roof);
 
-  const sails = new THREE.Group();
-  sails.position.set(0, 4.9, 1.45);
-  const bladeGeo = built.trackGeometry(new THREE.BoxGeometry(0.45, 3.6, 0.08));
+  const axleGeo = built.trackGeometry(new THREE.CylinderGeometry(0.18, 0.18, 0.95, 10));
+  axleGeo.rotateX(Math.PI / 2);
   const bladeMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.6 }));
+  const axle = new THREE.Mesh(axleGeo, bladeMat);
+  axle.position.set(0, 4.9, 1.56);
+  g.add(axle);
+
+  const sails = new THREE.Group();
+  // Mounted clearly at z = 2.02 in front of flared tower radius (1.85) so sails NEVER clip tower!
+  sails.position.set(0, 4.9, 2.02);
+  const bladeGeo = built.trackGeometry(new THREE.BoxGeometry(0.42, 3.6, 0.08));
+  const slatGeo = built.trackGeometry(new THREE.BoxGeometry(0.95, 0.12, 0.06));
+  const slatMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.7 }));
   const hubGeo = built.trackGeometry(new THREE.SphereGeometry(0.32, 12, 10));
   sails.add(new THREE.Mesh(hubGeo, roofMat));
   for (let i = 0; i < 4; i++) {
-    const arm = new THREE.Mesh(bladeGeo, bladeMat);
     const a = (i * Math.PI) / 2;
-    arm.position.set(Math.cos(a) * 1.8, Math.sin(a) * 1.8, 0);
-    arm.rotation.z = a + Math.PI / 2;
-    sails.add(arm);
+    const armGroup = new THREE.Group();
+    armGroup.rotation.z = a;
+    const arm = new THREE.Mesh(bladeGeo, bladeMat);
+    arm.position.y = 1.85;
+    armGroup.add(arm);
+    for (const sy of [1.4, 2.2, 3.0]) {
+      const slat = new THREE.Mesh(slatGeo, slatMat);
+      slat.position.set(0.28, sy, 0.03);
+      armGroup.add(slat);
+    }
+    sails.add(armGroup);
   }
   g.add(sails);
   built.animatedProps.push({ obj: sails, baseY: 4.9, phase: 0, speed: 0, bobAmp: 0, spinZ: 0.95 });
