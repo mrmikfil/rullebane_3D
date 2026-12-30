@@ -65,6 +65,8 @@ export class Game {
   private lastCheckpointYaw = 0;
   private ballHasMoved = false;
   private halfwayAnnounced = false;
+  private airTime = 0;
+  private wallSparkTimer = 0;
   private resetCooldown = 0;
   private pendingJump = false;
 
@@ -490,6 +492,7 @@ export class Game {
     this.sound.playFall();
     this.input.rumble(0.5, 180);
     this.fallsCount += 1;
+    this.airTime = 0;
 
     // Easy mode grants infinite lives — never frustrating Game Over for Jacob!
     if (this.activeDifficulty === 'easy') {
@@ -536,6 +539,7 @@ export class Game {
     this.sound.playVictory();
     this.input.rumble(0.6, 260);
     this.particles.burstConfetti(this.ball.getPosition());
+    this.particles.burstFireworks(this.ball.getPosition());
 
     const totalStars = this.currentLevel.definition.stars.length;
     const bonus = this.currentLevel.definition.completionBonus;
@@ -627,6 +631,11 @@ export class Game {
     const level = this.currentLevel;
     const pos = this.ball.getPosition();
     const sample = level ? level.sampleNearest(pos.x, pos.y, pos.z) : { progress: 0 };
+    const activeProf = this.profiles.getActiveProfile();
+    const recKey = this.activeIsDaily
+      ? `daily:${this.activeDailyDate}`
+      : `${this.activeDifficulty}:${this.activeLevelNumber}`;
+    const bestTimeMs = activeProf?.records[recKey]?.bestTimeMs ?? undefined;
     return {
       lives: this.lives,
       infiniteLives: this.activeDifficulty === 'easy',
@@ -642,6 +651,9 @@ export class Game {
       debugMode: this.profiles.data.settings.debugMode,
       muted: this.sound.muted,
       inputMode: this.input.inputMode,
+      speedKmh: Math.round(this.ball.horizontalSpeed * 3.6),
+      isBoosting: this.ball.isBoosting(),
+      bestTimeMs,
     };
   }
 
@@ -963,6 +975,23 @@ export class Game {
         this.cameraCtrl.addShake(ev.landImpact * 0.14);
         this.input.rumble(ev.landImpact * 0.25, 65);
       }
+      if (!this.ball.isGrounded) {
+        this.airTime += FIXED_DT;
+      } else if (ev.landed) {
+        if (this.airTime >= 1.15 && this.ballHasMoved) {
+          const isMega = this.airTime >= 1.85;
+          const bonus = isMega ? 5 : 2;
+          const prof = this.profiles.getActiveProfile();
+          if (prof) this.profiles.addStars(prof.id, bonus);
+          this.sound.playStar();
+          this.particles.burstStars(this.ball.getPosition(), isMega ? 18 : 10);
+          this.ui.showFloatingPop(
+            isMega ? `🚀 MEGA-SVÆV! +${bonus} ⭐` : `🦅 LUFT-HOP! +${bonus} ⭐`,
+            isMega ? '#facc15' : '#38bdf8'
+          );
+        }
+        this.airTime = 0;
+      }
 
       const prePos = this.ball.body.translation();
       this.currentLevel.updateSeesaws(prePos, FIXED_DT);
@@ -971,6 +1000,22 @@ export class Game {
 
       const bPos = this.ball.body.translation();
       const nearest = this.currentLevel.sampleNearest(bPos.x, bPos.y, bPos.z);
+      const curSegCheck = this.currentLevel.definition.segments[nearest.segIndex];
+      if (
+        this.ball.isGrounded &&
+        this.ball.horizontalSpeed > 11.5 &&
+        curSegCheck &&
+        (curSegCheck.kind === 'halfpipe' ||
+          curSegCheck.kind === 'sloped_halfpipe' ||
+          curSegCheck.kind === 'roller_halfpipe') &&
+        Math.abs(bPos.y - nearest.nearestY) > 0.55
+      ) {
+        this.wallSparkTimer -= dt;
+        if (this.wallSparkTimer <= 0) {
+          this.wallSparkTimer = 0.045;
+          this.particles.emitWallSparks(this.ball.getPosition());
+        }
+      }
       if (!this.halfwayAnnounced && nearest.progress >= 0.5 && nearest.progress < 0.92) {
         this.halfwayAnnounced = true;
         this.sound.playMilestone();
@@ -1018,6 +1063,22 @@ export class Game {
       }
 
       const nearest = this.currentLevel.sampleNearest(bPos.x, bPos.y, bPos.z);
+      const curSegCheck = this.currentLevel.definition.segments[nearest.segIndex];
+      if (
+        this.ball.isGrounded &&
+        this.ball.horizontalSpeed > 11.5 &&
+        curSegCheck &&
+        (curSegCheck.kind === 'halfpipe' ||
+          curSegCheck.kind === 'sloped_halfpipe' ||
+          curSegCheck.kind === 'roller_halfpipe') &&
+        Math.abs(bPos.y - nearest.nearestY) > 0.55
+      ) {
+        this.wallSparkTimer -= dt;
+        if (this.wallSparkTimer <= 0) {
+          this.wallSparkTimer = 0.045;
+          this.particles.emitWallSparks(this.ball.getPosition());
+        }
+      }
       if (!this.halfwayAnnounced && nearest.progress >= 0.5 && nearest.progress < 0.92) {
         this.halfwayAnnounced = true;
         this.sound.playMilestone();

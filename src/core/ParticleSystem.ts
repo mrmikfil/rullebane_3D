@@ -260,6 +260,56 @@ export class ParticleSystem {
     );
   }
 
+  public emitWallSparks(pos: THREE.Vector3, hexColor = 0xfef08a): void {
+    for (let i = 0; i < 2; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 2.0 + Math.random() * 2.6;
+      this.spawn(
+        pos.x + (Math.random() - 0.5) * 0.3,
+        pos.y - 0.25,
+        pos.z + (Math.random() - 0.5) * 0.3,
+        Math.cos(a) * spd,
+        1.4 + Math.random() * 2.2,
+        Math.sin(a) * spd,
+        i === 0 ? hexColor : 0x38bdf8,
+        0.28,
+        0.58,
+        -8
+      );
+    }
+  }
+
+  public burstFireworks(center: THREE.Vector3): void {
+    const palettes = [
+      [0xfacc15, 0xf97316],
+      [0x38bdf8, 0xa855f7],
+      [0x4ade80, 0xf43f5e],
+    ];
+    for (let b = 0; b < 3; b++) {
+      const ox = center.x + (b - 1) * 5.2;
+      const oy = center.y + 6.5 + (b === 1 ? 2.4 : 0);
+      const oz = center.z - 2.5 + (b === 1 ? -1.5 : 1.0);
+      const cols = palettes[b];
+      for (let i = 0; i < 22; i++) {
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        const spd = 3.2 + Math.random() * 5.2;
+        this.spawn(
+          ox,
+          oy,
+          oz,
+          Math.sin(phi) * Math.cos(theta) * spd,
+          Math.cos(phi) * spd + 1.5,
+          Math.sin(phi) * Math.sin(theta) * spd,
+          cols[i % 2],
+          1.25 + Math.random() * 0.55,
+          0.95,
+          -5.5
+        );
+      }
+    }
+  }
+
   public update(dt: number): void {
     let anyChanged = false;
     for (let i = 0; i < MAX_PARTICLES; i++) {

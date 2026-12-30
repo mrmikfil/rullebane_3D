@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { InputManager } from './InputManager';
+import { InputManager, mapTouchStick } from './InputManager';
 
 type Listener = (e: unknown) => void;
 
@@ -121,5 +121,23 @@ describe('InputManager keyboard controls', () => {
     fakeDocument.dispatch('visibilitychange');
     snap = input.poll(1 / 60);
     expect(snap.moveX).toBe(0);
+  });
+
+  it('applies radial deadzone and straight-ahead axial snap on iPad touch joystick', () => {
+    const R = 60;
+    // Inside 15% radial deadzone -> exact zero
+    const dead = mapTouchStick(5, -4, R);
+    expect(dead.moveX).toBe(0);
+    expect(dead.moveY).toBe(0);
+
+    // Slightly off-center forward push (~8°) -> snaps cleanly straight forward (moveX === 0!)
+    const straight = mapTouchStick(8, -55, R);
+    expect(straight.moveX).toBe(0);
+    expect(straight.moveY).toBeGreaterThan(0.7);
+
+    // Intentional diagonal steering -> smooth non-zero X & Y
+    const diag = mapTouchStick(45, -30, R);
+    expect(diag.moveX).toBeGreaterThan(0.4);
+    expect(diag.moveY).toBeGreaterThan(0.2);
   });
 });

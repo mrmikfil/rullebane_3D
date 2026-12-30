@@ -206,6 +206,7 @@ export function generateLevel(options: {
       segKind === 'seesaw_bridge' ||
       segKind === 'stepped_drops' ||
       segKind === 'elevator_lift' ||
+      segKind === 'mega_ramp' ||
       segKind === 'halfpipe' ||
       segKind === 'sloped_halfpipe' ||
       segKind === 'roller_halfpipe' ||
@@ -365,6 +366,8 @@ export function generateLevel(options: {
           'narrow_beam',
           'tilted_deck',
           'wave_hills',
+          'turbo_tunnel',
+          'mega_ramp',
           'halfpipe',
           'pinball_zone',
           'split_path',
@@ -403,6 +406,8 @@ export function generateLevel(options: {
             'moving_platform_h',
             'moving_platform_v',
             'wave_hills',
+            'turbo_tunnel',
+            'mega_ramp',
             'halfpipe',
             'pinball_zone',
             'split_path',
@@ -440,6 +445,8 @@ export function generateLevel(options: {
             'moving_platform_h',
             'moving_platform_v',
             'wave_hills',
+            'turbo_tunnel',
+            'mega_ramp',
             'halfpipe',
             'pinball_zone',
             'split_path',
@@ -2058,6 +2065,107 @@ export function generateLevel(options: {
         const idx = Math.min(steps - 1, Math.round(((i + 0.5) / 3) * steps));
         const pt = waveSamples[idx];
         addStar({ x: pt.x, y: pt.y + 1.35, z: pt.z });
+      }
+    } else if (kind === 'turbo_tunnel') {
+      // Glowing translucent speed tunnel with back-to-back turbo boost pads!
+      const len = layoutRng.range(26, 46);
+      const seg = buildSegmentBase('turbo_tunnel', len, varyW(baseWidth + 0.6, 0.9, 1.15), 0, 0);
+      for (const frac of [0.18, 0.62]) {
+        seg.obstacles.push({
+          id: `obs_${obsIdCounter++}`,
+          kind: 'boost_pad',
+          position: {
+            x: seg.start.x + fBefore.x * (len * frac),
+            y: seg.start.y,
+            z: seg.start.z + fBefore.z * (len * frac),
+          },
+          yaw: seg.startYaw,
+          width: Math.min(3.8, seg.width * 0.62),
+          speed: difficulty === 'easy' ? 24 : difficulty === 'medium' ? 26.5 : 29,
+          phase: 0,
+          range: 0,
+        });
+      }
+      for (let i = 1; i <= 4; i++) {
+        const d = (len / 5) * i;
+        addStar({
+          x: seg.start.x + fBefore.x * d,
+          y: seg.start.y + 1.25,
+          z: seg.start.z + fBefore.z * d,
+        });
+      }
+    } else if (kind === 'mega_ramp') {
+      // Epic ski-jump launch ramp with mid-air golden rings & wide catch landing deck!
+      const rampLen = 12;
+      const jumpGap = Math.min(
+        maxJumpDist * 0.92,
+        difficulty === 'easy' ? 7.0 : difficulty === 'medium' ? 9.5 : 11.5
+      );
+      const dropH = cursor.y < -16 ? layoutRng.range(2.2, 3.2) : layoutRng.range(3.5, 6.2);
+      const catchLen = 14;
+      const seg = buildSegmentBase(
+        'mega_ramp',
+        catchLen,
+        Math.max(baseWidth + 2.4, 9.2),
+        -dropH,
+        0,
+        rampLen + jumpGap
+      );
+      seg.dropHeight = dropH;
+      const rampPitch = 0.14;
+      const lipY = seg.start.y + Math.sin(rampPitch) * rampLen;
+      seg.samples = [
+        { ...seg.start },
+        { x: seg.start.x + fBefore.x * (rampLen * 0.5), y: seg.start.y + Math.sin(rampPitch) * (rampLen * 0.5), z: seg.start.z + fBefore.z * (rampLen * 0.5) },
+        { x: seg.start.x + fBefore.x * rampLen, y: lipY, z: seg.start.z + fBefore.z * rampLen },
+        { x: seg.start.x + fBefore.x * (rampLen + jumpGap * 0.5), y: lipY + 2.0, z: seg.start.z + fBefore.z * (rampLen + jumpGap * 0.5) },
+        { x: seg.start.x + fBefore.x * (rampLen + jumpGap), y: seg.end.y, z: seg.start.z + fBefore.z * (rampLen + jumpGap) },
+        { ...seg.end },
+      ];
+      // Launch boost + spring jump pad at the ski-jump lip so kids fly HUGE every single time!
+      seg.obstacles.push({
+        id: `obs_${obsIdCounter++}`,
+        kind: 'boost_pad',
+        position: { x: seg.start.x + fBefore.x * 5.2, y: seg.start.y + Math.sin(rampPitch) * 5.2, z: seg.start.z + fBefore.z * 5.2 },
+        yaw: seg.startYaw,
+        pitch: rampPitch,
+        width: Math.min(4.0, seg.width * 0.55),
+        speed: 27,
+        phase: 0,
+        range: 0,
+      });
+      seg.obstacles.push({
+        id: `obs_${obsIdCounter++}`,
+        kind: 'jump_pad',
+        position: { x: seg.start.x + fBefore.x * (rampLen - 1.4), y: seg.start.y + Math.sin(rampPitch) * (rampLen - 1.4), z: seg.start.z + fBefore.z * (rampLen - 1.4) },
+        yaw: seg.startYaw,
+        width: 3.8,
+        speed: 14.5,
+        phase: 0,
+        range: 0,
+      });
+      // Two golden sky_rings along the soaring flight arc + peak Mega-Star!
+      for (const frac of [0.3, 0.72]) {
+        const d = rampLen + jumpGap * frac;
+        const arcY = lipY + Math.sin(frac * Math.PI) * 3.4 - dropH * frac * 0.35;
+        seg.obstacles.push({
+          id: `obs_${obsIdCounter++}`,
+          kind: 'sky_ring',
+          position: { x: seg.start.x + fBefore.x * d, y: arcY + 1.0, z: seg.start.z + fBefore.z * d },
+          yaw: seg.startYaw,
+          width: 2.2,
+          speed: 0,
+          phase: 0,
+          range: 0,
+        });
+      }
+      for (const [frac, isMega] of [[0.25, false], [0.5, true], [0.8, false]] as Array<[number, boolean]>) {
+        const d = rampLen + jumpGap * frac;
+        const arcY = lipY + Math.sin(frac * Math.PI) * 3.4 - dropH * frac * 0.35;
+        addStar(
+          { x: seg.start.x + fBefore.x * d, y: arcY + 1.0, z: seg.start.z + fBefore.z * d },
+          isMega && megaStarsPlaced < 2 ? (megaStarsPlaced++, 5) : undefined
+        );
       }
     } else if (kind === 'pinball_zone') {
       // Extra-wide playful bumper arena with 5 VARIED formations chosen independently via obsRng!

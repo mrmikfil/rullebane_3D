@@ -81,6 +81,8 @@ export type SegmentKind =
   | 'split_path'
   | 'wave_hills'
   | 'pinball_zone'
+  | 'mega_ramp'
+  | 'turbo_tunnel'
   | 'narrow_beam'
   | 'tilted_deck'
   | 'gauntlet'

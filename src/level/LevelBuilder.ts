@@ -458,16 +458,17 @@ export class BuiltLevel {
 
       let accel: number;
       if (Math.abs(along) <= s.halfLength + 0.55 && Math.abs(lat) <= s.halfWidth + 0.55 && Math.abs(dy) < 4.8) {
-        // Strong physical leverage torque so lingering on either end rapidly tips the plank to ±maxAngle!
+        // Weighty, smooth leverage torque so seesaws tilt deliberately and stay readable!
         const normPos = Math.max(-1, Math.min(1, along / s.halfLength));
-        const torque = normPos * (s.maxAngle > 0.6 ? 24 : s.maxAngle > 0.45 ? 19 : 13);
-        accel = torque - s.angVel * 2.4 - s.angle * 2.0;
+        const torque = normPos * (s.maxAngle > 0.6 ? 11.5 : s.maxAngle > 0.45 ? 8.8 : 6.2);
+        accel = torque - s.angVel * 3.8 - s.angle * 1.4;
       } else {
-        // Smooth return spring when the ball is off the seesaw
-        accel = -s.angle * 5.0 - s.angVel * 2.8;
+        // Smooth gentle return spring when the ball is off the seesaw
+        accel = -s.angle * 3.4 - s.angVel * 3.2;
       }
 
       s.angVel += accel * dt;
+      s.angVel = Math.max(-0.82, Math.min(0.82, s.angVel));
       s.angle += s.angVel * dt;
       if (s.angle > s.maxAngle) {
         s.angle = s.maxAngle;
@@ -1673,6 +1674,7 @@ export function buildLevel(
       s.kind === 'curved_ramp_up' ||
       s.kind === 'curved_ramp_down' ||
       s.kind === 'wave_hills' ||
+      s.kind === 'turbo_tunnel' ||
       s.kind === 'narrow_beam' ||
       s.kind === 'tilted_deck'
     );
@@ -1731,6 +1733,33 @@ export function buildLevel(
       const sideMesh = new THREE.Mesh(sideGeo, trackSideMat);
       sideMesh.receiveShadow = true;
       built.group.add(topMesh, sideMesh);
+
+      // Translucent glowing speed-tunnel ribs on turbo_tunnel (NO upper collider so camera stays crystal clear!)
+      if (seg.kind === 'turbo_tunnel') {
+        const ribCount = Math.max(5, Math.min(11, Math.round(seg.length / 4.4)));
+        const ribGeo = built.trackGeometry(
+          new THREE.TorusGeometry(seg.width * 0.5 + 0.35, 0.22, 10, 26, Math.PI)
+        );
+        const ribColors = [0x22d3ee, 0xa855f7, 0xfacc15, 0x38bdf8];
+        const f = forwardDir(seg.startYaw);
+        for (let ri = 0; ri < ribCount; ri++) {
+          const frac = (ri + 0.5) / ribCount;
+          const dist = seg.length * frac;
+          const col = ribColors[ri % ribColors.length];
+          const ribMat = built.trackMaterial(
+            new THREE.MeshBasicMaterial({
+              color: col,
+              transparent: true,
+              opacity: 0.42,
+              depthWrite: false,
+            })
+          );
+          const rib = new THREE.Mesh(ribGeo, ribMat);
+          rib.position.set(seg.start.x + f.x * dist, seg.start.y + 0.1, seg.start.z + f.z * dist);
+          rib.rotation.y = seg.startYaw;
+          built.group.add(rib);
+        }
+      }
 
       // Bright yellow hazard chevron marker posts BOLTED onto the OUTER rim of zigzag_chicane + SOLID colliders!
       if (seg.kind === 'zigzag_chicane' && seg.samples.length >= 10) {
@@ -1843,6 +1872,78 @@ export function buildLevel(
             );
           }
         }
+      }
+    } else if (seg.kind === 'mega_ramp') {
+      // Epic ski-jump launch ramp + wide cushioned catch landing deck!
+      const f = forwardDir(seg.startYaw);
+      const r = rightDir(seg.startYaw);
+      const rampLen = 12;
+      const totalGap = seg.gapLength ?? 20;
+      const rampPitch = 0.14;
+      const rampW = Math.min(seg.width, 7.6);
+      const rampTopMidY = seg.start.y + Math.sin(rampPitch) * (rampLen * 0.5);
+      addDeckSlab(
+        seg.start.x + f.x * (rampLen * 0.5),
+        rampTopMidY,
+        seg.start.z + f.z * (rampLen * 0.5),
+        rampW,
+        rampLen,
+        seg.thickness,
+        seg.startYaw,
+        rampPitch,
+        definition.difficulty === 'hard' ? 'none' : 'both'
+      );
+      // Glowing cyan/gold takeoff edge strip at the ski-jump lip!
+      const lipY = seg.start.y + Math.sin(rampPitch) * rampLen;
+      const lipMat = built.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          color: 0xfacc15,
+          emissive: 0xf97316,
+          emissiveIntensity: 0.72,
+          roughness: 0.2,
+        })
+      );
+      const lipBar = new THREE.Mesh(
+        built.trackGeometry(new THREE.BoxGeometry(rampW + 0.2, 0.22, 0.65)),
+        lipMat
+      );
+      lipBar.position.set(seg.start.x + f.x * (rampLen - 0.15), lipY + 0.08, seg.start.z + f.z * (rampLen - 0.15));
+      lipBar.rotation.y = seg.startYaw;
+      built.group.add(lipBar);
+
+      // Wide cushioned landing deck below!
+      const landDist = totalGap + seg.length * 0.5;
+      addDeckSlab(
+        seg.start.x + f.x * landDist,
+        seg.end.y,
+        seg.start.z + f.z * landDist,
+        seg.width,
+        seg.length,
+        seg.thickness,
+        seg.startYaw,
+        0,
+        definition.difficulty === 'easy' ? 'both' : 'none'
+      );
+      // Bright target chevron bars on the catch deck
+      const targetMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0x22d3ee }));
+      for (const frac of [0.22, 0.45]) {
+        const td = totalGap + seg.length * frac;
+        const bar = new THREE.Mesh(
+          built.trackGeometry(new THREE.BoxGeometry(seg.width * 0.72, 0.06, 0.48)),
+          targetMat
+        );
+        bar.position.set(seg.start.x + f.x * td, seg.end.y + 0.03, seg.start.z + f.z * td);
+        bar.rotation.y = seg.startYaw;
+        built.group.add(bar);
+      }
+      // Subtle glowing guide pylons marking landing zone corners
+      const pylGeo = built.trackGeometry(new THREE.CylinderGeometry(0.18, 0.24, 2.2, 10));
+      for (const s of [-1, 1]) {
+        const px = seg.start.x + f.x * (totalGap + 0.8) + r.x * s * (seg.width * 0.46);
+        const pz = seg.start.z + f.z * (totalGap + 0.8) + r.z * s * (seg.width * 0.46);
+        const pyl = new THREE.Mesh(pylGeo, lipMat);
+        pyl.position.set(px, seg.end.y + 1.1, pz);
+        built.group.add(pyl);
       }
     } else if (seg.kind === 'gap' || seg.kind === 'moving_platform_h' || seg.kind === 'moving_platform_v') {
       const f = forwardDir(seg.startYaw);

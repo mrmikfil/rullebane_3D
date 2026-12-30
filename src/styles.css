@@ -695,6 +695,66 @@ button:focus-visible,
   pointer-events: none;
 }
 
+#joystick-base::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 7px;
+  width: 10px;
+  height: 16px;
+  margin-left: -5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.hud-speed-wrap {
+  position: fixed;
+  top: calc(68px + var(--safe-top));
+  right: calc(14px + var(--safe-right));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.hud-speed-pill {
+  background: rgba(15, 23, 42, 0.72);
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 0.88rem;
+  font-weight: 900;
+  color: #f8fafc;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  transition: border-color 0.15s, color 0.15s, transform 0.15s;
+}
+
+.hud-speed-pill.boosting {
+  border-color: #facc15;
+  color: #fde047;
+  transform: scale(1.08);
+}
+
+.hud-speed-bar {
+  width: 92px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1.5px solid rgba(255, 255, 255, 0.4);
+  overflow: hidden;
+}
+
+.hud-speed-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #4ade80, #facc15, #f97316);
+  transition: width 0.08s linear;
+}
+
 #joystick-knob {
   position: absolute;
   left: 50%;

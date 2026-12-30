@@ -195,6 +195,8 @@ describe('LevelGenerator', () => {
     let megaStarCount = 0;
     let nonSplitSlowCount = 0;
     let soloMovingObsCount = 0;
+    let megaRampCount = 0;
+    let turboTunnelCount = 0;
     let backToBackPairs = 0;
     let minHpLen = Infinity;
     let maxHpLen = -Infinity;
@@ -245,6 +247,8 @@ describe('LevelGenerator', () => {
           if (seg.halfpipeGaps && seg.halfpipeGaps.length > 0) rollerGapSlideCount++;
         }
         if (seg.kind === 'seesaw_bridge') seesawCount++;
+        if (seg.kind === 'mega_ramp') megaRampCount++;
+        if (seg.kind === 'turbo_tunnel') turboTunnelCount++;
         if (seg.obstacles.some((o) => o.kind === 'smash_stack')) smashCount++;
         if (seg.obstacles.some((o) => o.kind === 'tall_spinner')) tallCount++;
         if (seg.obstacles.some((o) => o.kind === 'stomper')) stomperCount++;
@@ -279,6 +283,8 @@ describe('LevelGenerator', () => {
     expect(rollerGapSlideCount).toBeGreaterThan(0);
     expect(tallCount).toBeGreaterThan(0);
     expect(seesawCount).toBeGreaterThan(0);
+    expect(megaRampCount).toBeGreaterThan(0);
+    expect(turboTunnelCount).toBeGreaterThan(0);
     expect(stomperCount).toBeGreaterThan(0);
     expect(soloMovingObsCount).toBeGreaterThan(0);
     expect(megaStarCount).toBeGreaterThan(0);

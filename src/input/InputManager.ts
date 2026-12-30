@@ -30,6 +30,67 @@ function applyRadialDeadzone(x: number, y: number, deadzone: number): { x: numbe
   return { x: (x / mag) * scaled, y: (y / mag) * scaled };
 }
 
+/**
+ * Maps iPad touch joystick pixel offset into steering with:
+ * - 15% radial deadzone (rests clean at 0)
+ * - Smooth precision curve for small inputs
+ * - ±14° axial deadband cone around straight forward/back so rolling straight is effortless!
+ */
+export function mapTouchStick(
+  dx: number,
+  dy: number,
+  maxRadius: number
+): { moveX: number; moveY: number; knobX: number; knobY: number } {
+  const dist = Math.hypot(dx, dy);
+  if (dist <= 0.0001 || maxRadius <= 0) {
+    return { moveX: 0, moveY: 0, knobX: 0, knobY: 0 };
+  }
+  const clamped = Math.min(dist, maxRadius);
+  const angle = Math.atan2(dy, dx);
+  const knobX = Math.cos(angle) * clamped;
+  const knobY = Math.sin(angle) * clamped;
+
+  const norm = clamped / maxRadius;
+  const radialDZ = 0.15;
+  if (norm <= radialDZ) {
+    return { moveX: 0, moveY: 0, knobX, knobY };
+  }
+  const scaledMag = Math.pow((norm - radialDZ) / (1 - radialDZ), 1.18);
+  const rawX = dx / dist;
+  const rawY = -dy / dist; // up is positive forward
+
+  if (Math.abs(rawY) > 0.35) {
+    const absY = Math.abs(rawY);
+    const latRatio = Math.abs(rawX) / absY;
+    const snapTan = 0.25; // ~14° straight-ahead cone!
+    if (latRatio <= snapTan) {
+      return {
+        moveX: 0,
+        moveY: Math.sign(rawY) * scaledMag,
+        knobX,
+        knobY,
+      };
+    }
+    const remapped = Math.min(1, (latRatio - snapTan) / (1 - snapTan));
+    const adjX = Math.sign(rawX) * remapped;
+    const adjY = Math.sign(rawY);
+    const adjMag = Math.hypot(adjX, adjY);
+    return {
+      moveX: (adjX / adjMag) * scaledMag,
+      moveY: (adjY / adjMag) * scaledMag,
+      knobX,
+      knobY,
+    };
+  }
+
+  return {
+    moveX: rawX * scaledMag,
+    moveY: rawY * scaledMag,
+    knobX,
+    knobY,
+  };
+}
+
 export class InputManager {
   public inputMode: InputMode = 'keyboard';
   public onModeChange?: (mode: InputMode) => void;
@@ -307,17 +368,12 @@ export class InputManager {
     e.preventDefault();
     const dx = e.clientX - this.stickOriginX;
     const dy = e.clientY - this.stickOriginY;
-    const dist = Math.hypot(dx, dy);
-    const clamped = Math.min(dist, this.maxStickRadius);
-    const angle = Math.atan2(dy, dx);
-    const kx = dist > 0 ? Math.cos(angle) * clamped : 0;
-    const ky = dist > 0 ? Math.sin(angle) * clamped : 0;
-
-    this.touchMoveX = kx / this.maxStickRadius;
-    this.touchMoveY = -ky / this.maxStickRadius; // up is positive forward
+    const mapped = mapTouchStick(dx, dy, this.maxStickRadius);
+    this.touchMoveX = mapped.moveX;
+    this.touchMoveY = mapped.moveY;
 
     if (this.joyKnob) {
-      this.joyKnob.style.transform = `translate(${kx}px, ${ky}px)`;
+      this.joyKnob.style.transform = `translate(${mapped.knobX}px, ${mapped.knobY}px)`;
     }
   }
 

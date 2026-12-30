@@ -81,6 +81,9 @@ export interface HUDUpdateData {
   debugMode: boolean;
   muted: boolean;
   inputMode?: 'keyboard' | 'gamepad' | 'touch';
+  speedKmh?: number;
+  isBoosting?: boolean;
+  bestTimeMs?: number;
 }
 
 function escapeHtml(s: string): string {
@@ -131,6 +134,9 @@ export class UIManager {
   private hudTutorial: HTMLElement | null = null;
   private hudFps: HTMLElement | null = null;
   private hudMuteBtn: HTMLElement | null = null;
+  private hudSpeedPill: HTMLElement | null = null;
+  private hudSpeedFill: HTMLElement | null = null;
+  private hudBestTime: HTMLElement | null = null;
   private toastEl: HTMLElement | null = null;
   private toastTimer: number | null = null;
 
@@ -264,6 +270,18 @@ export class UIManager {
     if (this.hudTime) {
       this.hudTime.textContent = `⏱ ${formatTime(data.timeMs)}`;
     }
+    if (this.hudBestTime) {
+      this.hudBestTime.textContent = data.bestTimeMs ? `🏆 ${formatTime(data.bestTimeMs)}` : '';
+    }
+    if (this.hudSpeedPill) {
+      const kmh = data.speedKmh ?? 0;
+      this.hudSpeedPill.textContent = `${data.isBoosting ? '🔥' : '⚡'} ${kmh} km/t`;
+      this.hudSpeedPill.classList.toggle('boosting', Boolean(data.isBoosting));
+    }
+    if (this.hudSpeedFill) {
+      const pct = Math.min(100, Math.round(((data.speedKmh ?? 0) / 100) * 100));
+      this.hudSpeedFill.style.width = `${pct}%`;
+    }
     if (this.hudStars) {
       this.hudStars.textContent = `⭐ ${data.starsCollected}/${data.totalStars}`;
     }
@@ -332,7 +350,7 @@ export class UIManager {
             <div class="profile-name">Ny spiller</div>
           </button>
         </div>
-        <div style="position:fixed; bottom:10px; right:14px; font-size:0.78rem; font-weight:800; opacity:0.65; pointer-events:none;">v15</div>
+        <div style="position:fixed; bottom:10px; right:14px; font-size:0.78rem; font-weight:800; opacity:0.65; pointer-events:none;">v16</div>
       </div>
     `;
 
@@ -743,12 +761,17 @@ export class UIManager {
             <div class="progress-label">
               <span>${escapeHtml(hud.levelLabel)}</span>
               <span id="hud-time">⏱ 0:00.0</span>
+              <span id="hud-best" style="color:#fde047;"></span>
             </div>
           </div>
           <div class="hud-group">
             <div class="hud-pill" id="hud-stars">⭐ 0/0</div>
             <button class="btn btn-slate btn-icon-sm" id="btn-mute" tabindex="-1" aria-label="Lyd">${hud.muted ? '🔇' : '🔊'}</button>
           </div>
+        </div>
+        <div class="hud-speed-wrap">
+          <div class="hud-speed-pill" id="hud-speed-pill">⚡ 0 km/t</div>
+          <div class="hud-speed-bar"><div class="hud-speed-fill" id="hud-speed-fill"></div></div>
         </div>
         <div class="hud-powerup" id="hud-powerups"></div>
         <div class="tutorial-hint hidden" id="hud-tutorial">
@@ -772,6 +795,9 @@ export class UIManager {
 
     this.hudProgressFill = this.root.querySelector('#hud-progress-fill');
     this.hudTime = this.root.querySelector('#hud-time');
+    this.hudBestTime = this.root.querySelector('#hud-best');
+    this.hudSpeedPill = this.root.querySelector('#hud-speed-pill');
+    this.hudSpeedFill = this.root.querySelector('#hud-speed-fill');
     this.hudStars = this.root.querySelector('#hud-stars');
     this.hudLives = this.root.querySelector('#hud-lives');
     this.hudPowerups = this.root.querySelector('#hud-powerups');
