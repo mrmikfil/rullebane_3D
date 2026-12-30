@@ -332,7 +332,7 @@ export class UIManager {
             <div class="profile-name">Ny spiller</div>
           </button>
         </div>
-        <div style="position:fixed; bottom:10px; right:14px; font-size:0.78rem; font-weight:800; opacity:0.65; pointer-events:none;">v12</div>
+        <div style="position:fixed; bottom:10px; right:14px; font-size:0.78rem; font-weight:800; opacity:0.65; pointer-events:none;">v13</div>
       </div>
     `;
 

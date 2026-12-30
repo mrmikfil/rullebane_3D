@@ -606,7 +606,7 @@ function createIslandCapGeometry(): THREE.BufferGeometry {
   return new THREE.LatheGeometry(pts, 20);
 }
 
-/** Builds a watertight ribbon subdivided into 4 columns (5 vertices/row) so the u=0.5 centerline never kinks! */
+/** Builds a watertight ribbon with smooth cosine width tapers, upsampled transitions, and mirror-symmetric 8-column triangulation so center/grid lines never kink! */
 function buildRibbonGeometry(
   samples: Vec3[],
   yaws: number[],
@@ -617,6 +617,101 @@ function buildRibbonGeometry(
   sampleWidths?: number[],
   sampleRolls?: number[]
 ): { topGeo: THREE.BufferGeometry; sideGeo: THREE.BufferGeometry } {
+  const shortestYawLerp = (a: number, b: number, t: number): number => {
+    const diff = Math.atan2(Math.sin(b - a), Math.cos(b - a));
+    return a + diff * t;
+  };
+
+  // Precompute cumulative distances on input samples
+  const rawDist: number[] = [0];
+  for (let i = 1; i < samples.length; i++) {
+    const p = samples[i];
+    const prev = samples[i - 1];
+    rawDist.push(rawDist[i - 1] + Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z));
+  }
+  const totalDist = rawDist[rawDist.length - 1] || 1;
+  const hasEndTaper =
+    !sampleWidths && (Math.abs(startWidth - midWidth) > 0.05 || Math.abs(endWidth - midWidth) > 0.05);
+  const taperLen = Math.min(totalDist * 0.36, 6.5);
+
+  const evalWidthAt = (dist: number, fracAlong: number, rawIdx?: number): number => {
+    if (sampleWidths) {
+      if (rawIdx !== undefined) return sampleWidths[rawIdx] ?? midWidth;
+      const fi = fracAlong * (sampleWidths.length - 1);
+      const i0 = Math.floor(fi);
+      const i1 = Math.min(sampleWidths.length - 1, i0 + 1);
+      const tf = fi - i0;
+      return (sampleWidths[i0] ?? midWidth) + ((sampleWidths[i1] ?? midWidth) - (sampleWidths[i0] ?? midWidth)) * tf;
+    }
+    if (!hasEndTaper) return midWidth;
+    if (dist < taperLen && Math.abs(startWidth - midWidth) > 0.05) {
+      const f = Math.min(1, Math.max(0, dist / taperLen));
+      const s = 0.5 - 0.5 * Math.cos(Math.PI * f);
+      return startWidth + (midWidth - startWidth) * s;
+    }
+    const distEnd = totalDist - dist;
+    if (distEnd < taperLen && Math.abs(endWidth - midWidth) > 0.05) {
+      const f = Math.min(1, Math.max(0, distEnd / taperLen));
+      const s = 0.5 - 0.5 * Math.cos(Math.PI * f);
+      return endWidth + (midWidth - endWidth) * s;
+    }
+    return midWidth;
+  };
+
+  // Upsample coarse spans where width tapers or turns change noticeably
+  const wSamples: Vec3[] = [];
+  const wYaws: number[] = [];
+  const wRolls: number[] = [];
+  const wWidths: number[] = [];
+  const wDists: number[] = [];
+  const hasWidthVar =
+    hasEndTaper ||
+    (sampleWidths !== undefined &&
+      sampleWidths.some((sw) => Math.abs(sw - sampleWidths[0]) > 0.05));
+
+  for (let i = 0; i < samples.length; i++) {
+    const p = samples[i];
+    const d = rawDist[i];
+    const roll = sampleRolls?.[i] ?? 0;
+    const width = evalWidthAt(d, i / Math.max(1, samples.length - 1), i);
+    if (i === 0) {
+      wSamples.push(p);
+      wYaws.push(yaws[i]);
+      wRolls.push(roll);
+      wWidths.push(width);
+      wDists.push(d);
+    } else {
+      const prevP = samples[i - 1];
+      const prevD = rawDist[i - 1];
+      const prevRoll = sampleRolls?.[i - 1] ?? 0;
+      const segLen = d - prevD;
+      const inTaper =
+        hasWidthVar &&
+        (prevD < taperLen + 0.5 || totalDist - d < taperLen + 0.5 || sampleWidths !== undefined);
+      const subCount = inTaper && segLen > 1.2 ? Math.min(8, Math.ceil(segLen / 1.1)) : 1;
+      for (let s = 1; s <= subCount; s++) {
+        const tf = s / subCount;
+        const sd = prevD + segLen * tf;
+        wSamples.push({
+          x: prevP.x + (p.x - prevP.x) * tf,
+          y: prevP.y + (p.y - prevP.y) * tf,
+          z: prevP.z + (p.z - prevP.z) * tf,
+        });
+        wYaws.push(shortestYawLerp(yaws[i - 1], yaws[i], tf));
+        wRolls.push(prevRoll + (roll - prevRoll) * tf);
+        if (sampleWidths) {
+          const prevW = sampleWidths[i - 1] ?? midWidth;
+          const nextW = sampleWidths[i] ?? midWidth;
+          const sm = 0.5 - 0.5 * Math.cos(Math.PI * tf);
+          wWidths.push(prevW + (nextW - prevW) * (subCount > 1 ? sm : tf));
+        } else {
+          wWidths.push(evalWidthAt(sd, sd / totalDist));
+        }
+        wDists.push(sd);
+      }
+    }
+  }
+
   const topPos: number[] = [];
   const topUv: number[] = [];
   const topIdx: number[] = [];
@@ -625,38 +720,25 @@ function buildRibbonGeometry(
   const sideUv: number[] = [];
   const sideIdx: number[] = [];
 
-  const cols = 4; // 5 vertices across: u = 0, 0.25, 0.5, 0.75, 1.0
+  const cols = 8; // 9 vertices across: exact spine vertex at c=4 (u=0.5)
+  const halfCols = cols / 2;
   const vertsPerRow = cols + 1;
-  let distAccum = 0;
-  const lastIdx = samples.length - 1;
+  const lastIdx = wSamples.length - 1;
   const tmpRight = new THREE.Vector3();
   const tmpUp = new THREE.Vector3();
   const tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
-  for (let i = 0; i < samples.length; i++) {
-    const p = samples[i];
-    if (i > 0) {
-      const prev = samples[i - 1];
-      distAccum += Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z);
-    }
-
-    let w = sampleWidths?.[i] ?? midWidth;
-    if (!sampleWidths) {
-      if (i === 0) w = startWidth;
-      else if (i === 1 && samples.length > 3) w = startWidth + (midWidth - startWidth) * 0.55;
-      else if (i === lastIdx) w = endWidth;
-      else if (i === lastIdx - 1 && samples.length > 3) w = endWidth + (midWidth - endWidth) * 0.55;
-    }
-
-    const roll = sampleRolls?.[i] ?? 0;
-    tmpEuler.set(0, yaws[i], roll, 'YXZ');
+  for (let i = 0; i < wSamples.length; i++) {
+    const p = wSamples[i];
+    const w = wWidths[i];
+    const roll = wRolls[i];
+    tmpEuler.set(0, wYaws[i], roll, 'YXZ');
     tmpRight.set(1, 0, 0).applyEuler(tmpEuler);
     tmpUp.set(0, 1, 0).applyEuler(tmpEuler);
 
     const hw = w * 0.5;
-    const vCoord = distAccum / 10;
+    const vCoord = wDists[i] / 10;
 
-    // Subdivided top surface with exact spine vertex at u=0.5!
     for (let c = 0; c <= cols; c++) {
       const u = c / cols;
       const lat = (u - 0.5) * 2 * hw;
@@ -685,8 +767,14 @@ function buildRibbonGeometry(
       const rowA = i * vertsPerRow;
       const rowB = (i + 1) * vertsPerRow;
       for (let c = 0; c < cols; c++) {
-        topIdx.push(rowA + c, rowA + c + 1, rowB + c);
-        topIdx.push(rowA + c + 1, rowB + c + 1, rowB + c);
+        // Mirror quad diagonals left vs right of centerline to eliminate diagonal sawtooth kinks!
+        if (c < halfCols) {
+          topIdx.push(rowA + c, rowA + c + 1, rowB + c);
+          topIdx.push(rowA + c + 1, rowB + c + 1, rowB + c);
+        } else {
+          topIdx.push(rowA + c, rowA + c + 1, rowB + c + 1);
+          topIdx.push(rowA + c, rowB + c + 1, rowB + c);
+        }
       }
 
       const sb = i * 4;
@@ -718,6 +806,451 @@ function buildRibbonGeometry(
   sideGeo.computeVertexNormals();
 
   return { topGeo, sideGeo };
+}
+
+/**
+ * Builds a true 90° vertical circular quarter-pipe skateboard halfpipe (works for straight flat,
+ * straight sloped, AND long curving rollercoaster slides with optional periodic jumpable gaps!).
+ */
+function buildQuarterPipeHalfpipe(
+  built: BuiltLevel,
+  physics: PhysicsWorld,
+  textures: TextureGenerator,
+  definition: LevelDefinition,
+  seg: SegmentData,
+  trackSideMat: THREE.Material,
+  themeAccentColor: number,
+  friction: number
+): void {
+  const flatW = seg.width;
+  const flatHalf = flatW * 0.5;
+  const R = 3.6; // True quarter-pipe radius — walls climb all the way up to 90° vertical!
+  const wallThick = 0.52;
+  const arcSteps = 8; // 8 smooth steps per side -> 17 vertices across (0..arcSteps left, center, right)
+
+  // Build local 2D cross-section profile (lat, y, outNx, outNy, uArc)
+  interface ProfilePt {
+    lat: number;
+    y: number;
+    outNx: number;
+    outNy: number;
+    u: number;
+  }
+  const profile: ProfilePt[] = [];
+  const quarterArcLen = (Math.PI * 0.5) * R;
+  const totalCrossLen = flatW + 2 * quarterArcLen;
+
+  // Left vertical wall top -> down to left floor edge
+  for (let k = arcSteps; k >= 1; k--) {
+    const theta = (k / arcSteps) * (Math.PI * 0.5);
+    const arcFromLeft = (1 - k / arcSteps) * quarterArcLen;
+    profile.push({
+      lat: -(flatHalf + R * Math.sin(theta)),
+      y: R * (1 - Math.cos(theta)),
+      outNx: -Math.sin(theta),
+      outNy: -Math.cos(theta),
+      u: arcFromLeft / totalCrossLen,
+    });
+  }
+  // Flat center floor (left edge, center spine u=0.5, right edge)
+  profile.push({
+    lat: -flatHalf,
+    y: 0,
+    outNx: 0,
+    outNy: -1,
+    u: quarterArcLen / totalCrossLen,
+  });
+  profile.push({
+    lat: 0,
+    y: 0,
+    outNx: 0,
+    outNy: -1,
+    u: 0.5,
+  });
+  profile.push({
+    lat: flatHalf,
+    y: 0,
+    outNx: 0,
+    outNy: -1,
+    u: (quarterArcLen + flatW) / totalCrossLen,
+  });
+  // Right floor edge -> curving all the way up to 90° vertical right lip
+  for (let k = 1; k <= arcSteps; k++) {
+    const theta = (k / arcSteps) * (Math.PI * 0.5);
+    const arcFromLeft = quarterArcLen + flatW + (k / arcSteps) * quarterArcLen;
+    profile.push({
+      lat: flatHalf + R * Math.sin(theta),
+      y: R * (1 - Math.cos(theta)),
+      outNx: Math.sin(theta),
+      outNy: -Math.cos(theta),
+      u: arcFromLeft / totalCrossLen,
+    });
+  }
+
+  const cols = profile.length;
+  const centerCol = arcSteps + 1;
+
+  // Build longitudinal spine stations (supports straight halfpipe/sloped_halfpipe AND curved roller_halfpipe!)
+  const spinePts: Vec3[] = [];
+  const spineYaws: number[] = [];
+  const spineDists: number[] = [0];
+  const spineTs: number[] = [];
+
+  if (seg.kind === 'roller_halfpipe' && seg.samples.length >= 4) {
+    for (let i = 0; i < seg.samples.length; i++) {
+      spinePts.push(seg.samples[i]);
+      spineTs.push(i / (seg.samples.length - 1));
+      if (i > 0) {
+        const prev = seg.samples[i - 1];
+        spineDists.push(
+          spineDists[i - 1] +
+            Math.hypot(seg.samples[i].x - prev.x, seg.samples[i].y - prev.y, seg.samples[i].z - prev.z)
+        );
+      }
+      if (i === 0) {
+        spineYaws.push(seg.startYaw);
+      } else if (i === seg.samples.length - 1) {
+        spineYaws.push(seg.endYaw);
+      } else {
+        const prev = seg.samples[i - 1];
+        const next = seg.samples[i + 1];
+        spineYaws.push(Math.atan2(-(next.x - prev.x), -(next.z - prev.z)));
+      }
+    }
+  } else {
+    const steps = 10;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const p: Vec3 = {
+        x: seg.start.x + (seg.end.x - seg.start.x) * t,
+        y: seg.start.y + seg.elevationDelta * t,
+        z: seg.start.z + (seg.end.z - seg.start.z) * t,
+      };
+      spinePts.push(p);
+      spineYaws.push(seg.startYaw);
+      spineTs.push(t);
+      if (i > 0) {
+        const prev = spinePts[i - 1];
+        spineDists.push(
+          spineDists[i - 1] + Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z)
+        );
+      }
+    }
+  }
+
+  const gaps = seg.halfpipeGaps ?? [];
+  const isSpanInGap = (tMid: number): boolean =>
+    gaps.some((g) => tMid >= g.tStart && tMid <= g.tEnd);
+
+  const innerPos: number[] = [];
+  const innerUv: number[] = [];
+  const innerIdx: number[] = [];
+
+  const outerPos: number[] = [];
+  const outerUv: number[] = [];
+  const outerIdx: number[] = [];
+
+  const addCap = (rowBase: number, flipNormal: boolean) => {
+    for (let j = 0; j < cols - 1; j++) {
+      const i0 = rowBase + j;
+      const i1 = rowBase + j + 1;
+      // Add cap quad directly to outerPos/outerIdx by duplicating ring vertices in reverse order?
+      // Simpler: index outerPos indices with dedicated cap vertices or shared row index inside outerIdx!
+      // Wait: innerPos and outerPos are separate geometries, so build caps cleanly in outerGeo.
+      void i0;
+      void i1;
+      void flipNormal;
+    }
+  };
+  void addCap;
+
+  const lipMat = built.trackMaterial(
+    new THREE.MeshStandardMaterial({
+      color: seg.kind === 'halfpipe' ? themeAccentColor : 0x22d3ee,
+      emissive: seg.kind === 'halfpipe' ? 0x000000 : 0x0891b2,
+      emissiveIntensity: seg.kind === 'halfpipe' ? 0 : 0.55,
+      roughness: 0.25,
+      metalness: 0.35,
+    })
+  );
+  const topBowlMat = built.trackMaterial(
+    new THREE.MeshStandardMaterial({
+      map: textures.getTrackTexture(definition.theme),
+      side: THREE.DoubleSide,
+      roughness: 0.34,
+      metalness: 0.08,
+    })
+  );
+
+  // Build vertices for every spine station (shared between inner rolling bowl & outer solid shell!)
+  const pushStationVertices = (i: number) => {
+    const p = spinePts[i];
+    const rt = rightDir(spineYaws[i]);
+    const vCoord = spineDists[i] / 9;
+    for (let j = 0; j < cols; j++) {
+      const pt = profile[j];
+      const ix = p.x + rt.x * pt.lat;
+      const iy = p.y + pt.y;
+      const iz = p.z + rt.z * pt.lat;
+      innerPos.push(ix, iy, iz);
+      innerUv.push(pt.u, vCoord);
+
+      const ox = p.x + rt.x * (pt.lat + pt.outNx * wallThick);
+      const oy = p.y + pt.y + pt.outNy * wallThick;
+      const oz = p.z + rt.z * (pt.lat + pt.outNx * wallThick);
+      outerPos.push(ox, oy, oz);
+      outerUv.push(pt.u, vCoord);
+    }
+  };
+
+  for (let i = 0; i < spinePts.length; i++) {
+    pushStationVertices(i);
+  }
+
+  // Dedicated cap geometry so normals on cut faces are crisp!
+  const capPos: number[] = [];
+  const capUv: number[] = [];
+  const capIdx: number[] = [];
+  const emitEndCap = (stationIdx: number, reverse: boolean) => {
+    const p = spinePts[stationIdx];
+    const rt = rightDir(spineYaws[stationIdx]);
+    const base = capPos.length / 3;
+    for (let j = 0; j < cols; j++) {
+      const pt = profile[j];
+      capPos.push(p.x + rt.x * pt.lat, p.y + pt.y, p.z + rt.z * pt.lat);
+      capUv.push(pt.u, 1);
+      capPos.push(
+        p.x + rt.x * (pt.lat + pt.outNx * wallThick),
+        p.y + pt.y + pt.outNy * wallThick,
+        p.z + rt.z * (pt.lat + pt.outNx * wallThick)
+      );
+      capUv.push(pt.u, 0);
+    }
+    for (let j = 0; j < cols - 1; j++) {
+      const a = base + j * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      if (reverse) {
+        capIdx.push(a, c, b, b, c, d);
+      } else {
+        capIdx.push(a, b, c, b, d, c);
+      }
+    }
+  };
+
+  // Emit coping strip boxes + launch hazard bars + solid physics boxes for every NON-GAP span!
+  const warnMat = built.trackMaterial(
+    new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.65,
+      roughness: 0.25,
+    })
+  );
+  const wallBands: Array<{ th0: number; th1: number }> = [
+    { th0: 0, th1: Math.PI * 0.125 },
+    { th0: Math.PI * 0.125, th1: Math.PI * 0.25 },
+    { th0: Math.PI * 0.25, th1: Math.PI * 0.375 },
+    { th0: Math.PI * 0.375, th1: Math.PI * 0.5 },
+  ];
+
+  // Track solid-span flags so we emit crisp end caps at start, end, and gap edges
+  const solidFlags: boolean[] = [];
+  for (let i = 0; i < spinePts.length - 1; i++) {
+    const tMid = (spineTs[i] + spineTs[i + 1]) * 0.5;
+    solidFlags.push(!isSpanInGap(tMid));
+  }
+
+  for (let i = 0; i < solidFlags.length; i++) {
+    if (!solidFlags[i]) continue;
+    const prevSolid = i > 0 ? solidFlags[i - 1] : false;
+    const nextSolid = i < solidFlags.length - 1 ? solidFlags[i + 1] : false;
+    if (!prevSolid) emitEndCap(i, false);
+    if (!nextSolid) {
+      emitEndCap(i + 1, true);
+      // Add glowing hazard warning strip right at gap launch lips (not on the segment end!)
+      if (i < solidFlags.length - 1) {
+        const lp = spinePts[i + 1];
+        const lYaw = spineYaws[i + 1];
+        const strip = new THREE.Mesh(
+          built.trackGeometry(new THREE.BoxGeometry(flatW + 0.4, 0.12, 0.65)),
+          warnMat
+        );
+        strip.position.set(lp.x, lp.y + 0.06, lp.z);
+        strip.rotation.y = lYaw;
+        built.group.add(strip);
+      }
+    }
+
+    const rowA = i * cols;
+    const rowB = (i + 1) * cols;
+    for (let j = 0; j < cols - 1; j++) {
+      const a = rowA + j;
+      const b = a + 1;
+      const c = rowB + j;
+      const d = c + 1;
+      if (j < centerCol) {
+        innerIdx.push(a, b, c, b, d, c);
+        outerIdx.push(a, c, b, b, c, d);
+      } else {
+        innerIdx.push(a, b, d, a, d, c);
+        outerIdx.push(a, d, b, a, c, d);
+      }
+    }
+
+    // Coping rail cap across top lip of both vertical 90° walls!
+    const pA = spinePts[i];
+    const pB = spinePts[i + 1];
+    const midX = (pA.x + pB.x) * 0.5;
+    const midY = (pA.y + pB.y) * 0.5;
+    const midZ = (pA.z + pB.z) * 0.5;
+    const dx = pB.x - pA.x;
+    const dy = pB.y - pA.y;
+    const dz = pB.z - pA.z;
+    const hLen = Math.hypot(dx, dz) || 0.001;
+    const spanLen = Math.hypot(dx, dy, dz);
+    const spanYaw = Math.atan2(-dx, -dz);
+    const spanPitch = Math.atan2(dy, hLen);
+    const spanQ = yawToQuat(spanYaw, spanPitch);
+    const spanR = rightDir(spanYaw);
+
+    const lipGeo = built.trackGeometry(new THREE.BoxGeometry(wallThick + 0.16, 0.34, spanLen + 0.08));
+    for (const s of [-1, 1]) {
+      const lipLat = s * (flatHalf + R + wallThick * 0.42);
+      const lip = new THREE.Mesh(lipGeo, lipMat);
+      lip.position.set(midX + spanR.x * lipLat, midY + R + 0.06, midZ + spanR.z * lipLat);
+      lip.quaternion.copy(spanQ);
+      built.group.add(lip);
+    }
+
+    // Accurate Rapier static physics colliders per span (1 box for floor + 4 curved wall panels per side!)
+    const floorUp = new THREE.Vector3(0, 1, 0).applyQuaternion(spanQ);
+    const fc = new THREE.Vector3(midX, midY, midZ).addScaledVector(floorUp, -0.45);
+    physics.addStaticBox(
+      fc.x,
+      fc.y,
+      fc.z,
+      flatHalf + 0.22,
+      0.45,
+      spanLen * 0.5 + 0.18,
+      { x: spanQ.x, y: spanQ.y, z: spanQ.z, w: spanQ.w },
+      friction,
+      0.08
+    );
+
+    const wallHalfThick = 0.36;
+    for (const s of [-1, 1]) {
+      for (const band of wallBands) {
+        const thMid = (band.th0 + band.th1) * 0.5;
+        const halfDTheta = (band.th1 - band.th0) * 0.5;
+        const chordHalf = R * Math.sin(halfDTheta) + 0.16;
+        const latMid = s * (flatHalf + R * Math.sin(thMid));
+        const yMid = R * (1 - Math.cos(thMid));
+        const roll = s * thMid;
+        const q = new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(spanPitch, spanYaw, roll, 'YXZ')
+        );
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+        const wp = new THREE.Vector3(
+          midX + spanR.x * latMid,
+          midY + yMid,
+          midZ + spanR.z * latMid
+        ).addScaledVector(up, -wallHalfThick);
+        physics.addStaticBox(
+          wp.x,
+          wp.y,
+          wp.z,
+          chordHalf,
+          wallHalfThick,
+          spanLen * 0.5 + 0.18,
+          { x: q.x, y: q.y, z: q.z, w: q.w },
+          friction,
+          0.08
+        );
+      }
+    }
+  }
+
+  const innerGeo = built.trackGeometry(new THREE.BufferGeometry());
+  innerGeo.setAttribute('position', new THREE.Float32BufferAttribute(innerPos, 3));
+  innerGeo.setAttribute('uv', new THREE.Float32BufferAttribute(innerUv, 2));
+  innerGeo.setIndex(innerIdx);
+  innerGeo.computeVertexNormals();
+  const innerMesh = new THREE.Mesh(innerGeo, topBowlMat);
+  innerMesh.receiveShadow = true;
+  innerMesh.castShadow = true;
+  built.group.add(innerMesh);
+
+  const outerGeo = built.trackGeometry(new THREE.BufferGeometry());
+  outerGeo.setAttribute('position', new THREE.Float32BufferAttribute(outerPos, 3));
+  outerGeo.setAttribute('uv', new THREE.Float32BufferAttribute(outerUv, 2));
+  outerGeo.setIndex(outerIdx);
+  outerGeo.computeVertexNormals();
+  const outerMat = built.trackMaterial(
+    new THREE.MeshStandardMaterial({
+      color: (trackSideMat as THREE.MeshStandardMaterial).color?.getHex?.() ?? 0x334155,
+      roughness: 0.65,
+      metalness: 0.12,
+      side: THREE.DoubleSide,
+    })
+  );
+  const outerMesh = new THREE.Mesh(outerGeo, outerMat);
+  outerMesh.receiveShadow = true;
+  built.group.add(outerMesh);
+
+  if (capPos.length > 0) {
+    const capGeo = built.trackGeometry(new THREE.BufferGeometry());
+    capGeo.setAttribute('position', new THREE.Float32BufferAttribute(capPos, 3));
+    capGeo.setAttribute('uv', new THREE.Float32BufferAttribute(capUv, 2));
+    capGeo.setIndex(capIdx);
+    capGeo.computeVertexNormals();
+    const capMesh = new THREE.Mesh(capGeo, outerMat);
+    built.group.add(capMesh);
+  }
+
+  // Festive overhead arches (rainbow arches on flat halfpipe, neon/gold rib arches on roller_halfpipe!)
+  const archSpanR = flatHalf + R + wallThick * 0.4;
+  const archGeo = built.trackGeometry(new THREE.TorusGeometry(archSpanR, 0.24, 10, 28, Math.PI));
+  const archColors = [0xf43f5e, 0xfacc15, 0x22d3ee];
+  if (seg.kind === 'halfpipe') {
+    const f = forwardDir(seg.startYaw);
+    for (let ai = 0; ai < 3; ai++) {
+      const d = seg.length * (0.2 + ai * 0.3);
+      const archMat = built.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          color: archColors[ai % archColors.length],
+          emissive: archColors[ai % archColors.length],
+          emissiveIntensity: 0.45,
+          roughness: 0.25,
+        })
+      );
+      const arch = new THREE.Mesh(archGeo, archMat);
+      arch.position.set(seg.start.x + f.x * d, seg.start.y + R, seg.start.z + f.z * d);
+      arch.rotation.y = seg.startYaw;
+      built.group.add(arch);
+    }
+  } else if (seg.kind === 'roller_halfpipe') {
+    const ribFracs = [0.14, 0.38, 0.62, 0.86];
+    for (let ri = 0; ri < ribFracs.length; ri++) {
+      const rf = ribFracs[ri];
+      if (gaps.some((g) => rf >= g.tStart - 0.04 && rf <= g.tEnd + 0.04)) continue;
+      const idx = Math.min(spinePts.length - 1, Math.round(rf * (spinePts.length - 1)));
+      const sp = spinePts[idx];
+      const archMat = built.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          color: archColors[ri % archColors.length],
+          emissive: archColors[ri % archColors.length],
+          emissiveIntensity: 0.55,
+          roughness: 0.24,
+        })
+      );
+      const arch = new THREE.Mesh(archGeo, archMat);
+      arch.position.set(sp.x, sp.y + R, sp.z);
+      arch.rotation.y = spineYaws[idx];
+      built.group.add(arch);
+    }
+  }
 }
 
 export function buildLevel(
@@ -1568,154 +2101,20 @@ export function buildLevel(
           pMesh.position.set(p.x, p.y, p.z);
         },
       });
-    } else if (seg.kind === 'halfpipe' || seg.kind === 'sloped_halfpipe') {
-      // Smooth curved U-shaped skateboard halfpipe bowl (supports BOTH flat AND sloped ramps!)
-      const r = rightDir(seg.startYaw);
-      const f = forwardDir(seg.startYaw);
-      const totalW = seg.width + 5.0;
-      const halfSpan = totalW * 0.5;
-      const flatRatio = 0.36;
-      const bowlH = 2.65;
-      const cols = 9;
-      const steps = 10;
-      const slopeLen = Math.hypot(seg.length, seg.elevationDelta);
-      const pitch = Math.atan2(seg.elevationDelta, seg.length);
-
-      const profileY = (u: number): number => {
-        const a = Math.abs(u);
-        if (a <= flatRatio) return 0;
-        const k = (a - flatRatio) / (1 - flatRatio);
-        return bowlH * k * k;
-      };
-
-      const posArr: number[] = [];
-      const uvArr: number[] = [];
-      const idxArr: number[] = [];
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
-        const cx = seg.start.x + (seg.end.x - seg.start.x) * t;
-        const cy = seg.start.y + seg.elevationDelta * t;
-        const cz = seg.start.z + (seg.end.z - seg.start.z) * t;
-        for (let j = 0; j < cols; j++) {
-          const u = -1 + (2 * j) / (cols - 1);
-          const lat = u * halfSpan;
-          const vy = profileY(u);
-          posArr.push(cx + r.x * lat, cy + vy, cz + r.z * lat);
-          uvArr.push((u + 1) * 0.5, t * (slopeLen / 9));
-        }
-      }
-      for (let i = 0; i < steps; i++) {
-        for (let j = 0; j < cols - 1; j++) {
-          const a = i * cols + j;
-          const b = a + 1;
-          const c = a + cols;
-          const d = c + 1;
-          idxArr.push(a, b, c, b, d, c);
-        }
-      }
-      const bowlGeo = built.trackGeometry(new THREE.BufferGeometry());
-      bowlGeo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
-      bowlGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
-      bowlGeo.setIndex(idxArr);
-      bowlGeo.computeVertexNormals();
-      const bowlMesh = new THREE.Mesh(
-        bowlGeo,
-        built.trackMaterial(
-          new THREE.MeshStandardMaterial({
-            map: textures.getTrackTexture(definition.theme),
-            side: THREE.DoubleSide,
-            roughness: 0.36,
-            metalness: 0.08,
-          })
-        )
-      );
-      bowlMesh.receiveShadow = true;
-      bowlMesh.castShadow = true;
-      built.group.add(bowlMesh);
-
-      // Colored lip trim rails along the top rims of the skateboard bowl!
-      const lipGeo = built.trackGeometry(new THREE.BoxGeometry(0.45, 0.38, slopeLen));
-      const lipMat = built.trackMaterial(
-        new THREE.MeshStandardMaterial({
-          color: seg.kind === 'sloped_halfpipe' ? 0x22d3ee : theme.accentColor,
-          emissive: seg.kind === 'sloped_halfpipe' ? 0x0891b2 : 0x000000,
-          emissiveIntensity: seg.kind === 'sloped_halfpipe' ? 0.5 : 0,
-        })
-      );
-      const qLong = yawToQuat(seg.startYaw, pitch);
-      for (const s of [-1, 1]) {
-        const lip = new THREE.Mesh(lipGeo, lipMat);
-        lip.position.set(
-          seg.mid.x + r.x * s * halfSpan,
-          seg.mid.y + bowlH - 0.1,
-          seg.mid.z + r.z * s * halfSpan
-        );
-        lip.quaternion.copy(qLong);
-        built.group.add(lip);
-      }
-
-      // Smooth multi-panel Rapier static physics colliders matching the curved bowl cross-section!
+    } else if (seg.kind === 'halfpipe' || seg.kind === 'sloped_halfpipe' || seg.kind === 'roller_halfpipe') {
+      // True 90° vertical circular quarter-pipe skateboard bowl & long curving rollercoaster slides!
       const friction =
         definition.difficulty === 'easy' && definition.theme === 'ice' ? 0.45 : theme.friction;
-      const flatW = totalW * flatRatio + 0.45;
-      const floorQ = yawToQuat(seg.startYaw, pitch);
-      const floorUp = new THREE.Vector3(0, 1, 0).applyQuaternion(floorQ);
-      const fc = new THREE.Vector3(seg.mid.x, seg.mid.y, seg.mid.z).addScaledVector(floorUp, -0.5);
-      physics.addStaticBox(fc.x, fc.y, fc.z, flatW * 0.5, 0.5, slopeLen * 0.5 + 0.15, { x: floorQ.x, y: floorQ.y, z: floorQ.z, w: floorQ.w }, friction, 0.08);
-
-      const wallBands: Array<{ latStart: number; latEnd: number; yStart: number; yEnd: number }> = [
-        { latStart: totalW * flatRatio * 0.5, latEnd: halfSpan * 0.68, yStart: 0, yEnd: profileY(0.68) },
-        { latStart: halfSpan * 0.68, latEnd: halfSpan, yStart: profileY(0.68), yEnd: bowlH },
-      ];
-      for (const s of [-1, 1]) {
-        for (const band of wallBands) {
-          const dw = band.latEnd - band.latStart;
-          const dh = band.yEnd - band.yStart;
-          const bw = Math.hypot(dw, dh) + 0.3;
-          const roll = s * Math.atan2(dh, dw);
-          const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, seg.startYaw, roll, 'YXZ'));
-          const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
-          const latMid = s * (band.latStart + band.latEnd) * 0.5;
-          const yMid = (band.yStart + band.yEnd) * 0.5;
-          const p = new THREE.Vector3(
-            seg.mid.x + r.x * latMid,
-            seg.mid.y + yMid,
-            seg.mid.z + r.z * latMid
-          ).addScaledVector(up, -0.4);
-          physics.addStaticBox(
-            p.x,
-            p.y,
-            p.z,
-            bw * 0.5,
-            0.4,
-            slopeLen * 0.5 + 0.15,
-            { x: q.x, y: q.y, z: q.z, w: q.w },
-            friction,
-            0.08
-          );
-        }
-      }
-
-      // Festive glowing rainbow speed arches overhead on flat halfpipes!
-      if (seg.kind === 'halfpipe') {
-        const archGeo = built.trackGeometry(new THREE.TorusGeometry(halfSpan * 0.96, 0.24, 12, 32, Math.PI));
-        const archColors = [0xf43f5e, 0xfacc15, 0x22d3ee];
-        for (let ai = 0; ai < 3; ai++) {
-          const d = seg.length * (0.2 + ai * 0.3);
-          const archMat = built.trackMaterial(
-            new THREE.MeshStandardMaterial({
-              color: archColors[ai % archColors.length],
-              emissive: archColors[ai % archColors.length],
-              emissiveIntensity: 0.45,
-              roughness: 0.25,
-            })
-          );
-          const arch = new THREE.Mesh(archGeo, archMat);
-          arch.position.set(seg.start.x + f.x * d, seg.start.y + bowlH, seg.start.z + f.z * d);
-          arch.rotation.y = seg.startYaw;
-          built.group.add(arch);
-        }
-      }
+      buildQuarterPipeHalfpipe(
+        built,
+        physics,
+        textures,
+        definition,
+        seg,
+        trackSideMat,
+        theme.accentColor,
+        friction
+      );
     } else if (seg.kind === 'split_path') {
       // Main track
       addDeckSlab(seg.mid.x, seg.mid.y, seg.mid.z, seg.width, seg.length, seg.thickness, seg.startYaw, 0, definition.difficulty === 'easy' ? 'left' : 'none');
@@ -1984,8 +2383,53 @@ export function buildLevel(
       );
     }
 
-    // Non-clipping ring: bottom edge sits cleanly above the 0.14 pad (2.75 - 2.35 - 0.2 = +0.20)
-    const ringGeo = built.trackGeometry(new THREE.TorusGeometry(2.35, 0.2, 16, 40));
+    // Anchored gateway frame: top bridge crossbar + side mounting struts + bottom cradle (ZERO floating rings!)
+    const mountMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.38, metalness: 0.62 })
+    );
+    const topCrossbar = new THREE.Mesh(
+      built.trackGeometry(new THREE.BoxGeometry(6.9, 0.34, 0.52)),
+      pillarMat
+    );
+    topCrossbar.position.set(0, 4.72, 0);
+    const topCapL = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.68, 0.26, 0.68)), mountMat);
+    topCapL.position.set(-3.15, 4.95, 0);
+    const topCapR = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.68, 0.26, 0.68)), mountMat);
+    topCapR.position.set(3.15, 4.95, 0);
+    const topMount = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.62, 0.44, 0.48)), mountMat);
+    topMount.position.set(0, 4.92, 0);
+    const topNeck = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.32, 0.36, 0.32)), mountMat);
+    topNeck.position.set(0, 4.5, 0);
+    cpGroup.add(topCrossbar, topCapL, topCapR, topMount, topNeck);
+
+    // Side struts & collars physically bolting the outer ring onto BOTH pillars!
+    const sideStrutGeo = built.trackGeometry(new THREE.BoxGeometry(0.95, 0.26, 0.28));
+    const collarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.24, 0.24, 12));
+    collarGeo.rotateZ(Math.PI / 2);
+    for (const s of [-1, 1]) {
+      const strut = new THREE.Mesh(sideStrutGeo, mountMat);
+      strut.position.set(s * 2.75, 2.75, 0);
+      const collar = new THREE.Mesh(collarGeo, mountMat);
+      collar.position.set(s * 2.38, 2.75, 0);
+      cpGroup.add(strut, collar);
+    }
+
+    // Bottom pedestal cradle seating the outer ring solidly onto the pad
+    const bottomCradle = new THREE.Mesh(
+      built.trackGeometry(new THREE.BoxGeometry(0.92, 0.36, 0.48)),
+      mountMat
+    );
+    bottomCradle.position.set(0, 0.28, 0);
+    cpGroup.add(bottomCradle);
+
+    // Fixed outer frame ring anchored solidly to top/side/bottom mounts
+    const outerFrameGeo = built.trackGeometry(new THREE.TorusGeometry(2.38, 0.16, 12, 36));
+    const outerFrame = new THREE.Mesh(outerFrameGeo, mountMat);
+    outerFrame.position.set(0, 2.75, 0);
+    cpGroup.add(outerFrame);
+
+    // Inset spinning energy ring inside the bolted gateway frame (turns green on activation!)
+    const ringGeo = built.trackGeometry(new THREE.TorusGeometry(2.04, 0.18, 14, 36));
     const ringMat = built.trackMaterial(
       new THREE.MeshStandardMaterial({
         color: 0x38bdf8,
@@ -1997,6 +2441,13 @@ export function buildLevel(
     );
     const ringMesh = new THREE.Mesh(ringGeo, ringMat);
     ringMesh.position.set(0, 2.75, 0);
+    // Small glowing energy beads on the inner ring so rotation is visibly unmistakable
+    const beadGeo = built.trackGeometry(new THREE.SphereGeometry(0.24, 10, 8));
+    for (const s of [-1, 1]) {
+      const bead = new THREE.Mesh(beadGeo, ringMat);
+      bead.position.set(s * 2.04, 0, 0);
+      ringMesh.add(bead);
+    }
     cpGroup.add(ringMesh);
 
     const beamGeo = built.trackGeometry(new THREE.CylinderGeometry(0.32, 1.0, 14, 16, 1, true));
@@ -2154,11 +2605,31 @@ export function buildLevel(
   fGroup.add(beacon);
   built.finishBeacon = beacon;
 
-  // Dual concentric glowing finish rings (bottom edge clears plaza cleanly!)
-  const goalTrophyGeo = built.trackGeometry(new THREE.TorusGeometry(2.55, 0.24, 16, 40));
+  // Fixed outer golden trophy ring anchored by 4 sturdy struts to the arch, towers, and floor!
+  const goalTrophyGeo = built.trackGeometry(new THREE.TorusGeometry(2.62, 0.22, 14, 38));
   const goalRing = new THREE.Mesh(goalTrophyGeo, goldTrimMat);
-  goalRing.position.set(0, 3.05, 0);
-  const innerRingGeo = built.trackGeometry(new THREE.TorusGeometry(1.98, 0.14, 12, 32));
+  goalRing.position.set(0, 3.15, 0);
+
+  const finSideStrutGeo = built.trackGeometry(new THREE.BoxGeometry(1.45, 0.3, 0.34));
+  for (const s of [-1, 1]) {
+    const ss = new THREE.Mesh(finSideStrutGeo, goldTrimMat);
+    ss.position.set(s * 3.24, 3.15, 0);
+    fGroup.add(ss);
+  }
+  const finTopStrut = new THREE.Mesh(
+    built.trackGeometry(new THREE.BoxGeometry(0.36, 0.72, 0.36)),
+    goldTrimMat
+  );
+  finTopStrut.position.set(0, 5.95, 0);
+  const finBasePedestal = new THREE.Mesh(
+    built.trackGeometry(new THREE.BoxGeometry(1.15, 0.56, 0.56)),
+    goldTrimMat
+  );
+  finBasePedestal.position.set(0, 0.28, 0);
+  fGroup.add(finTopStrut, finBasePedestal);
+
+  // Spinning inner cyan energy ring inside the bolted golden frame
+  const innerRingGeo = built.trackGeometry(new THREE.TorusGeometry(2.12, 0.14, 12, 32));
   const innerRingMat = built.trackMaterial(
     new THREE.MeshStandardMaterial({
       color: 0x22d3ee,
@@ -2167,9 +2638,14 @@ export function buildLevel(
     })
   );
   const innerRing = new THREE.Mesh(innerRingGeo, innerRingMat);
-  innerRing.position.set(0, 3.05, 0);
-  built.animatedProps.push({ obj: innerRing, baseY: 3.05, phase: 0, speed: 0, bobAmp: 0, spinZ: -1.35 });
-  built.animatedProps.push({ obj: goalRing, baseY: 3.05, phase: 0, speed: 0, bobAmp: 0, spinZ: 0.75 });
+  innerRing.position.set(0, 3.15, 0);
+  const innerBeadGeo = built.trackGeometry(new THREE.SphereGeometry(0.22, 10, 8));
+  for (const s of [-1, 1]) {
+    const b = new THREE.Mesh(innerBeadGeo, innerRingMat);
+    b.position.set(s * 2.12, 0, 0);
+    innerRing.add(b);
+  }
+  built.animatedProps.push({ obj: innerRing, baseY: 3.15, phase: 0, speed: 0, bobAmp: 0, spinZ: -1.35 });
   fGroup.add(goalRing, innerRing);
   built.group.add(fGroup);
 
@@ -2342,6 +2818,22 @@ function buildObstacle(
       })
     );
     const mesh = new THREE.Mesh(ringGeo, ringMat);
+    // Sleek golden hover-wing fins + downward beacon so aerial bonus hoops look purposely engineered!
+    const wingGeo = built.trackGeometry(new THREE.BoxGeometry(0.65, 0.16, 0.24));
+    for (const s of [-1, 1]) {
+      const wing = new THREE.Mesh(wingGeo, ringMat);
+      wing.position.set(s * 2.42, 0.15, 0);
+      wing.rotation.z = s * 0.35;
+      mesh.add(wing);
+    }
+    const haloGeo = built.trackGeometry(new THREE.TorusGeometry(1.0, 0.06, 8, 20));
+    const haloMat = built.trackMaterial(
+      new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.55 })
+    );
+    const halo = new THREE.Mesh(haloGeo, haloMat);
+    halo.rotation.x = Math.PI / 2;
+    halo.position.set(0, -2.35, 0);
+    mesh.add(halo);
     mesh.position.set(obs.position.x, obs.position.y, obs.position.z);
     mesh.rotation.y = obs.yaw;
     built.group.add(mesh);

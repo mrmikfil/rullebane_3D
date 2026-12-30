@@ -70,6 +70,44 @@ describe('LevelGenerator', () => {
               expect(boost).toBeDefined();
               expect(Math.abs(boost!.pitch ?? 0)).toBeGreaterThan(0.15);
             }
+            if (seg.kind === 'roller_halfpipe') {
+              expect(seg.samples.length).toBeGreaterThanOrEqual(16);
+              expect(seg.halfpipeStyle).toBeDefined();
+              if (seg.halfpipeGaps) {
+                for (const g of seg.halfpipeGaps) {
+                  expect(g.tEnd).toBeGreaterThan(g.tStart);
+                  expect((g.tEnd - g.tStart) * seg.length).toBeLessThanOrEqual(maxJump * 0.7);
+                }
+              }
+            }
+            // Zero slow_zone / obstacle overlaps on ANY segment!
+            const slowZones = seg.obstacles.filter((o) => o.kind === 'slow_zone');
+            const others = seg.obstacles.filter((o) => o.kind !== 'sky_ring');
+            for (const sz of slowZones) {
+              const szR = Math.max(sz.width, sz.range || sz.width) * 0.5;
+              for (const o of others) {
+                if (o.id === sz.id) continue;
+                const oR =
+                  o.kind === 'slow_zone'
+                    ? Math.max(o.width, o.range || o.width) * 0.5
+                    : o.kind === 'slalom_bumper'
+                      ? 1.2
+                      : o.kind === 'jump_pad'
+                        ? o.width * 0.6
+                        : o.kind === 'boost_pad'
+                          ? Math.max(o.width, 4.6) * 0.55
+                          : o.kind === 'wind_fan'
+                            ? 2.4
+                            : o.kind === 'stomper'
+                              ? Math.max(o.width * 0.5, 1.7)
+                              : Math.max(o.width * 0.5, o.range * 0.5, 2.0);
+                const d = Math.hypot(sz.position.x - o.position.x, sz.position.z - o.position.z);
+                expect(
+                  d,
+                  `${def.seedString} seg ${seg.index}:${seg.kind} slow_zone ${sz.id} overlaps ${o.kind}:${o.id}`
+                ).toBeGreaterThanOrEqual(szR + oR);
+              }
+            }
           }
 
           // Real 3D non-self-intersection check (supports 90° and 180° hairpin turns!)
@@ -93,39 +131,36 @@ describe('LevelGenerator', () => {
 
           // Strict reachability check: NO star may ever spawn below or far off the track!
           for (const st of def.stars) {
-            let bestDistSq = Infinity;
-            let bestPtY = st.position.y;
-            let bestMaxH = 12;
-            let bestSegKind = '';
-            let bestSegIdx = -1;
+            let reachable = false;
+            let closestInfo = '';
+            let bestD = Infinity;
             for (const seg of def.segments) {
               const maxH = seg.width * 0.65 + (seg.branchWidth ?? 0) + 5.5;
+              const minSegFloor =
+                seg.kind === 'drop_fall' || seg.kind === 'stepped_drops'
+                  ? seg.end.y
+                  : seg.kind === 'elevator_lift'
+                    ? seg.start.y
+                    : Infinity;
               for (const pt of seg.samples) {
                 const dx = pt.x - st.position.x;
+                const dy = pt.y - st.position.y;
                 const dz = pt.z - st.position.z;
-                const d2 = dx * dx + dz * dz;
-                if (d2 < bestDistSq) {
-                  bestDistSq = d2;
-                  bestPtY = pt.y;
-                  bestMaxH = maxH;
-                  bestSegKind = seg.kind;
-                  bestSegIdx = seg.index;
+                const horiz = Math.hypot(dx, dz);
+                const d3 = Math.hypot(dx, dy, dz);
+                const floorY = Math.min(pt.y, minSegFloor);
+                if (horiz <= maxH && st.position.y >= floorY - 0.5 && st.position.y <= Math.max(pt.y, seg.end.y) + 7.5) {
+                  reachable = true;
+                  break;
+                }
+                if (d3 < bestD) {
+                  bestD = d3;
+                  closestInfo = `seg ${seg.index}:${seg.kind} horiz=${horiz.toFixed(2)}<=maxH=${maxH.toFixed(2)} ptY=${pt.y.toFixed(2)}`;
                 }
               }
+              if (reachable) break;
             }
-            expect(Math.sqrt(bestDistSq), `${def.seedString} star ${st.id} near seg ${bestSegIdx}:${bestSegKind}`).toBeLessThanOrEqual(bestMaxH);
-            // Allow vertical shaft / drop stars above the lowest floor of that segment (elevator_lift / drop_fall / stepped_drops)
-            const segObj = def.segments[bestSegIdx];
-            const minSegFloor =
-              bestSegKind === 'drop_fall' || bestSegKind === 'stepped_drops'
-                ? (segObj?.end.y ?? bestPtY)
-                : bestSegKind === 'elevator_lift'
-                  ? (segObj?.start.y ?? bestPtY)
-                  : bestPtY;
-            expect(
-              st.position.y,
-              `${def.seedString} star ${st.id} near seg ${bestSegIdx}:${bestSegKind} (ptY=${bestPtY.toFixed(2)}, minFloor=${minSegFloor.toFixed(2)})`
-            ).toBeGreaterThanOrEqual(Math.min(bestPtY, minSegFloor) - 0.5);
+            expect(reachable, `${def.seedString} star ${st.id} at y=${st.position.y.toFixed(2)} unreachable (${closestInfo})`).toBe(true);
           }
         }
       }
@@ -150,6 +185,8 @@ describe('LevelGenerator', () => {
     let steppedCount = 0;
     let elevatorCount = 0;
     let slopedHalfpipeCount = 0;
+    let rollerHalfpipeCount = 0;
+    let rollerGapSlideCount = 0;
     let tallCount = 0;
     let seesawCount = 0;
     let stomperCount = 0;
@@ -171,6 +208,10 @@ describe('LevelGenerator', () => {
         if (seg.kind === 'stepped_drops') steppedCount++;
         if (seg.kind === 'elevator_lift') elevatorCount++;
         if (seg.kind === 'sloped_halfpipe') slopedHalfpipeCount++;
+        if (seg.kind === 'roller_halfpipe') {
+          rollerHalfpipeCount++;
+          if (seg.halfpipeGaps && seg.halfpipeGaps.length > 0) rollerGapSlideCount++;
+        }
         if (seg.kind === 'seesaw_bridge') seesawCount++;
         if (seg.obstacles.some((o) => o.kind === 'smash_stack')) smashCount++;
         if (seg.obstacles.some((o) => o.kind === 'tall_spinner')) tallCount++;
@@ -188,6 +229,8 @@ describe('LevelGenerator', () => {
     expect(steppedCount).toBeGreaterThan(0);
     expect(elevatorCount).toBeGreaterThan(0);
     expect(slopedHalfpipeCount).toBeGreaterThan(0);
+    expect(rollerHalfpipeCount).toBeGreaterThan(0);
+    expect(rollerGapSlideCount).toBeGreaterThan(0);
     expect(tallCount).toBeGreaterThan(0);
     expect(seesawCount).toBeGreaterThan(0);
     expect(stomperCount).toBeGreaterThan(0);

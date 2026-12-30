@@ -77,6 +77,7 @@ export type SegmentKind =
   | 'moving_platform_v'
   | 'halfpipe'
   | 'sloped_halfpipe'
+  | 'roller_halfpipe'
   | 'split_path'
   | 'wave_hills'
   | 'pinball_zone'
@@ -176,6 +177,10 @@ export interface SegmentData {
   sampleWidths?: number[];
   /** Optional per-sample roll angle in radians (for sideways tilted/banked tracks) */
   sampleRolls?: number[];
+  /** Style flavor for long curving rollercoaster halfpipes */
+  halfpipeStyle?: 'sweep' | 's_wave' | 'gap_slide';
+  /** Normalized [tStart, tEnd] jumpable gap intervals along roller_halfpipe */
+  halfpipeGaps?: Array<{ tStart: number; tEnd: number }>;
   /** Direction of turn for sharp_corner / zigzag_chicane chevron signs (+1 left, -1 right) */
   cornerDir?: 1 | -1;
   /** Exact terrace descriptors for stepped_drops segments */
