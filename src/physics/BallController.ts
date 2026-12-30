@@ -49,7 +49,14 @@ export class BallController {
   private difficulty: Difficulty = 'medium';
   private assistJumpEnabled = false;
 
-  // Scratch vectors to avoid per-frame allocations
+  // Scratch vectors & static foot probes to avoid per-frame allocations
+  private static readonly FOOT_PROBES: ReadonlyArray<readonly [number, number]> = [
+    [0, 0],
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
   private readonly tmpForward = new THREE.Vector3();
   private readonly tmpRight = new THREE.Vector3();
   private readonly tmpDir = new THREE.Vector3();
@@ -262,17 +269,19 @@ export class BallController {
     this.prevQuat.set(r.x, r.y, r.z, r.w);
 
     // Update powerup timers
-    for (const [type, remaining] of Array.from(this.activePowerups.entries())) {
-      const next = remaining - dt;
-      if (next <= 0) {
-        this.activePowerups.delete(type);
-        if (type === 'giant') {
-          this.resizeBall(physics, this.baseRadius);
-        } else if (type === 'magnet') {
-          this.magnetRing.visible = false;
+    if (this.activePowerups.size > 0) {
+      for (const [type, remaining] of Array.from(this.activePowerups.entries())) {
+        const next = remaining - dt;
+        if (next <= 0) {
+          this.activePowerups.delete(type);
+          if (type === 'giant') {
+            this.resizeBall(physics, this.baseRadius);
+          } else if (type === 'magnet') {
+            this.magnetRing.visible = false;
+          }
+        } else {
+          this.activePowerups.set(type, next);
         }
-      } else {
-        this.activePowerups.set(type, next);
       }
     }
 
@@ -285,16 +294,9 @@ export class BallController {
     const probeOffset = this.currentRadius * 0.55;
     const probeMaxDist = this.currentRadius + 0.34;
     const probeTouchDist = this.currentRadius + 0.28;
-    const offsets: ReadonlyArray<[number, number]> = [
-      [0, 0],
-      [probeOffset, 0],
-      [-probeOffset, 0],
-      [0, probeOffset],
-      [0, -probeOffset],
-    ];
     let groundHit = false;
-    for (const [ox, oz] of offsets) {
-      const h = physics.raycastDown(t.x + ox, t.y, t.z + oz, probeMaxDist, this.collider);
+    for (const [ux, uz] of BallController.FOOT_PROBES) {
+      const h = physics.raycastDown(t.x + ux * probeOffset, t.y, t.z + uz * probeOffset, probeMaxDist, this.collider);
       if (h !== null && h.distance <= probeTouchDist) {
         groundHit = true;
         break;

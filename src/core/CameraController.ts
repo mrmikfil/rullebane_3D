@@ -37,6 +37,8 @@ export class CameraController {
   private smoothDist = 10.8;
   private smoothTarget = new THREE.Vector3();
   private smoothPos = new THREE.Vector3(0, 6, 10);
+  private readonly tmpDesiredPos = new THREE.Vector3();
+  private readonly tmpLookTarget = new THREE.Vector3();
   private shakeIntensity = 0;
   private menuOrbitAngle = 0;
 
@@ -49,7 +51,7 @@ export class CameraController {
     this.smoothPitch = 0.46;
     this.currentPitch = 0.46;
     this.smoothDist = 10.8;
-    this.smoothTarget.copy(position).add(new THREE.Vector3(0, 1.0, 0));
+    this.smoothTarget.set(position.x, position.y + 1.0, position.z);
     this.computeDesiredPos(position, trackYaw, this.smoothPitch, this.smoothDist, this.smoothPos);
   }
 
@@ -167,18 +169,17 @@ export class CameraController {
     const targetDist = overheadDuck ? 7.6 : dropOverride ? 8.8 : 10.8;
     this.smoothDist += (targetDist - this.smoothDist) * Math.min(1, dt * 4.5);
 
-    const desiredPos = new THREE.Vector3();
-    this.computeDesiredPos(ballPos, this.yaw, this.smoothPitch, this.smoothDist, desiredPos);
-    this.smoothPos.lerp(desiredPos, Math.min(1, dt * (manualActive ? 14 : 6.8)));
+    this.computeDesiredPos(ballPos, this.yaw, this.smoothPitch, this.smoothDist, this.tmpDesiredPos);
+    this.smoothPos.lerp(this.tmpDesiredPos, Math.min(1, dt * (manualActive ? 14 : 6.8)));
 
     // Keep look target centered tightly on the ball when orbiting far around
     const lookAheadFactor = Math.max(0, 1 - Math.abs(this.manualYawOffset) / 0.8);
-    const lookTarget = new THREE.Vector3(
+    this.tmpLookTarget.set(
       ballPos.x + forwardX * 2.2 * lookAheadFactor,
       ballPos.y + (overheadDuck ? 1.1 : 0.78) + Math.max(-0.8, Math.min(0.8, trackSlopeY * 1.8)) * lookAheadFactor,
       ballPos.z + forwardZ * 2.2 * lookAheadFactor
     );
-    this.smoothTarget.lerp(lookTarget, Math.min(1, dt * 8.5));
+    this.smoothTarget.lerp(this.tmpLookTarget, Math.min(1, dt * 8.5));
 
     let sx = 0;
     let sy = 0;

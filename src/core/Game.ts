@@ -82,7 +82,9 @@ export class Game {
   private hudThrottleTimer = 0;
   private readonly isMobileOrTablet: boolean;
   private readonly speedLinesEl: HTMLElement | null;
+  private lastSpeedLineOpacity = '0';
   private readonly menuOrbitTarget = new THREE.Vector3(0, 1, -10);
+  private readonly tmpPinPos = new THREE.Vector3();
 
   constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement) {
     this.isMobileOrTablet =
@@ -369,7 +371,7 @@ export class Game {
     this.activeDailyDate = isDaily ? getDailyDateString() : undefined;
 
     const story = getStoryLevel(levelNumber);
-    // In Adventure mode ("random"), follow the 6 Story World themes naturally!
+    // In Adventure mode ("random"), follow the 8 Story World themes naturally!
     const theme =
       forcedTheme ??
       (isDaily
@@ -413,7 +415,7 @@ export class Game {
     this.ui.showToast(
       isDaily
         ? `📅 Dagens bane (${getThemeConfig(def.theme).icon} ${getThemeConfig(def.theme).name})`
-        : `${story.world.icon} Bane ${levelNumber} · ${story.title}`,
+        : `${getThemeConfig(def.theme).icon} Bane ${levelNumber} · ${story.title}`,
       2200
     );
   }
@@ -653,7 +655,10 @@ export class Game {
     this.input.setTouchControlsActive(next === 'PLAYING');
     if (next !== 'PLAYING') {
       this.sound.stopRolling();
-      if (this.speedLinesEl) this.speedLinesEl.style.opacity = '0';
+      if (this.speedLinesEl && this.lastSpeedLineOpacity !== '0') {
+        this.lastSpeedLineOpacity = '0';
+        this.speedLinesEl.style.opacity = '0';
+      }
     }
     this.ui.render(next, {
       levelComplete,
@@ -685,7 +690,7 @@ export class Game {
       timeMs: this.elapsedLevelMs,
       levelLabel: this.activeIsDaily
         ? '📅 Dagens bane'
-        : `${getStoryLevel(this.activeLevelNumber).world.icon} Bane ${this.activeLevelNumber}`,
+        : `${level ? getThemeConfig(level.definition.theme).icon : getStoryLevel(this.activeLevelNumber).world.icon} Bane ${this.activeLevelNumber}`,
       activePowerups: this.ball.getPowerupTimers(),
       showTutorial: this.activeLevelNumber === 1 && !this.ballHasMoved && this.elapsedLevelMs < 9000,
       fps: this.fpsSmooth,
@@ -782,7 +787,7 @@ export class Game {
         this.pinsKnocked += 1;
         this.sound.playPinKnock();
         this.input.rumble(0.22, 65);
-        this.particles.burstStars(new THREE.Vector3(t.x, t.y, t.z), 5);
+        this.particles.burstStars(this.tmpPinPos.set(t.x, t.y, t.z), 5);
 
         const group = this.currentLevel.pinGroups.get(pin.groupId);
         if (group && !group.strikeAwarded) {
@@ -849,7 +854,23 @@ export class Game {
     if (inSlow && this.ball.horizontalSpeed > 1.2) {
       const th = this.currentLevel.definition.theme;
       const splashHex =
-        th === 'grass' ? 0x78350f : th === 'blocks' ? 0x5c3a21 : th === 'space' ? 0x4ade80 : th === 'waterpark' ? 0xf9a8d4 : th === 'ice' ? 0xe0f2fe : 0xf97316;
+        th === 'grass'
+          ? 0x78350f
+          : th === 'blocks'
+            ? 0x5c3a21
+            : th === 'lego'
+              ? 0x38bdf8
+              : th === 'rocket'
+                ? Math.random() > 0.5
+                  ? 0x38bdf8
+                  : 0xf97316
+                : th === 'space'
+                  ? 0x4ade80
+                  : th === 'waterpark'
+                    ? 0xf9a8d4
+                    : th === 'ice'
+                      ? 0xe0f2fe
+                      : 0xf97316;
       this.particles.emitSplash(pos, splashHex);
     }
 
@@ -1042,35 +1063,6 @@ export class Game {
 
       const bPos = this.ball.body.translation();
       const nearest = this.currentLevel.sampleNearest(bPos.x, bPos.y, bPos.z);
-      const curSegCheck = this.currentLevel.definition.segments[nearest.segIndex];
-      if (
-        this.ball.isGrounded &&
-        this.ball.horizontalSpeed > 11.5 &&
-        curSegCheck &&
-        (curSegCheck.kind === 'halfpipe' ||
-          curSegCheck.kind === 'sloped_halfpipe' ||
-          curSegCheck.kind === 'roller_halfpipe') &&
-        Math.abs(bPos.y - nearest.nearestY) > 0.55
-      ) {
-        this.wallSparkTimer -= dt;
-        if (this.wallSparkTimer <= 0) {
-          this.wallSparkTimer = 0.045;
-          this.particles.emitWallSparks(this.ball.getPosition());
-        }
-      }
-      if (!this.halfwayAnnounced && nearest.progress >= 0.5 && nearest.progress < 0.92) {
-        this.halfwayAnnounced = true;
-        this.sound.playMilestone();
-        this.ui.showFloatingPop('⚡ HALVVEJS!', '#38bdf8');
-      }
-      if (this.speedLinesEl) {
-        const fast = this.ball.isBoosting()
-          ? 0.88
-          : this.ball.horizontalSpeed > 15.5
-            ? Math.min(0.7, (this.ball.horizontalSpeed - 15.5) / 10)
-            : 0;
-        this.speedLinesEl.style.opacity = fast > 0.02 ? fast.toFixed(2) : '0';
-      }
       const post = this.ball.postPhysicsStep(nearest.nearestY);
       if (post.fell) {
         fellThisFrame = true;
@@ -1132,7 +1124,11 @@ export class Game {
           : this.ball.horizontalSpeed > 15.5
             ? Math.min(0.7, (this.ball.horizontalSpeed - 15.5) / 10)
             : 0;
-        this.speedLinesEl.style.opacity = fast > 0.02 ? fast.toFixed(2) : '0';
+        const nextOp = fast > 0.02 ? fast.toFixed(2) : '0';
+        if (nextOp !== this.lastSpeedLineOpacity) {
+          this.lastSpeedLineOpacity = nextOp;
+          this.speedLinesEl.style.opacity = nextOp;
+        }
       }
       const segs = this.currentLevel.definition.segments;
       const curSeg = segs[nearest.segIndex];
@@ -1158,6 +1154,10 @@ export class Game {
       const midCamZ = (bPos.z + camRefZ) * 0.5;
       for (const seg of segs) {
         if (Math.abs(seg.index - nearest.segIndex) < 2) continue;
+        const maxCheck = seg.boundingRadius + 16;
+        const mdx = seg.mid.x - bPos.x;
+        const mdz = seg.mid.z - bPos.z;
+        if (mdx * mdx + mdz * mdz > maxCheck * maxCheck) continue;
         const reach = seg.width * 0.6 + (seg.halfpipeRadius ?? 0) + 4.8;
         const reachSq = reach * reach;
         for (const pt of seg.samples) {

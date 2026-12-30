@@ -13,6 +13,7 @@ export class SoundEngine {
 
   private starCombo = 0;
   private lastStarTime = 0;
+  private rollIsSilent = true;
 
   public unlock(): void {
     try {
@@ -58,6 +59,8 @@ export class SoundEngine {
 
   public stopRolling(): void {
     if (!this.ctx || !this.rollGain) return;
+    if (this.rollIsSilent) return;
+    this.rollIsSilent = true;
     const now = this.ctx.currentTime;
     this.rollGain.gain.cancelScheduledValues(now);
     this.rollGain.gain.setTargetAtTime(0, now, 0.015);
@@ -68,10 +71,13 @@ export class SoundEngine {
     if (!this.ctx || !this.rollGain || !this.rollOsc || !this.rollFilter) return;
     const now = this.ctx.currentTime;
     if (!active || this.muted || !isGrounded || speed < 0.8 || this.ctx.state !== 'running') {
+      if (this.rollIsSilent) return;
+      this.rollIsSilent = true;
       this.rollGain.gain.cancelScheduledValues(now);
       this.rollGain.gain.setTargetAtTime(0, now, 0.04);
       return;
     }
+    this.rollIsSilent = false;
     const norm = Math.min(1, speed / 16);
     const baseFreq = this.pack === 'space' ? 92 : this.pack === 'retro' ? 78 : this.pack === 'marimba' ? 68 : 58;
     this.rollOsc.frequency.setTargetAtTime(baseFreq + norm * 65, now, 0.06);

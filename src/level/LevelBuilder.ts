@@ -152,6 +152,18 @@ interface AnimatedProp {
   spinZ?: number;
 }
 
+interface OrbitProp {
+  obj: THREE.Object3D;
+  centerX: number;
+  centerZ: number;
+  radius: number;
+  baseY: number;
+  speed: number;
+  phase: number;
+  bobAmp: number;
+  pitchTilt: number;
+}
+
 interface OrbitBird {
   group: THREE.Group;
   centerX: number;
@@ -181,6 +193,7 @@ export class BuiltLevel {
   public readonly pads: PadTrigger[] = [];
   public readonly kinematicVisuals: KinematicVisual[] = [];
   public readonly animatedProps: AnimatedProp[] = [];
+  public readonly orbitProps: OrbitProp[] = [];
   public readonly birds: OrbitBird[] = [];
   public finishBeacon!: THREE.Mesh;
   public finishStar?: THREE.Mesh;
@@ -314,6 +327,19 @@ export class BuiltLevel {
       }
       if (prop.spinY) prop.obj.rotation.y += prop.spinY * dt;
       if (prop.spinZ) prop.obj.rotation.z += prop.spinZ * dt;
+    }
+
+    // Aerial Rocket League cars & orbiting showcase props!
+    for (const op of this.orbitProps) {
+      const ang = time * op.speed + op.phase;
+      op.obj.position.set(
+        op.centerX + Math.cos(ang) * op.radius,
+        op.baseY + Math.sin(time * 1.4 + op.phase) * op.bobAmp,
+        op.centerZ + Math.sin(ang) * op.radius
+      );
+      op.obj.rotation.y = -ang;
+      op.obj.rotation.x = op.pitchTilt + Math.sin(time * 1.8 + op.phase) * 0.08;
+      op.obj.rotation.z = -0.22;
     }
 
     // Gentle gliding birds circling overhead
@@ -480,7 +506,7 @@ export class BuiltLevel {
         if (s.angVel < 0) s.angVel = 0;
       }
 
-      const q = yawToQuat(s.yaw, -s.angle);
+      const q = setYawPitchQuat(_tmpQ1, s.yaw, -s.angle);
       s.mesh.quaternion.copy(q);
       s.body.setNextKinematicRotation({ x: q.x, y: q.y, z: q.z, w: q.w });
     }
@@ -490,7 +516,7 @@ export class BuiltLevel {
     for (const s of this.seesaws) {
       s.angle = 0;
       s.angVel = 0;
-      const q = yawToQuat(s.yaw, 0);
+      const q = setYawPitchQuat(_tmpQ1, s.yaw, 0);
       s.mesh.quaternion.copy(q);
       s.body.setNextKinematicRotation({ x: q.x, y: q.y, z: q.z, w: q.w });
     }
@@ -561,14 +587,27 @@ export class BuiltLevel {
     this.windZones.length = 0;
     this.windVisuals.length = 0;
     this.crumbleTiles.length = 0;
+    this.seesaws.length = 0;
     this.slowZones.length = 0;
     this.skyRings.length = 0;
     this.pads.length = 0;
     this.kinematicVisuals.length = 0;
     this.animatedProps.length = 0;
+    this.orbitProps.length = 0;
     this.birds.length = 0;
     this.trackSamplesFlat.length = 0;
   }
+}
+
+const _axisX = new THREE.Vector3(1, 0, 0);
+const _axisY = new THREE.Vector3(0, 1, 0);
+const _tmpQ1 = new THREE.Quaternion();
+const _tmpQ2 = new THREE.Quaternion();
+const _tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+function setYawPitchQuat(out: THREE.Quaternion, yaw: number, pitch = 0): THREE.Quaternion {
+  _tmpEuler.set(pitch, yaw, 0, 'YXZ');
+  return out.setFromEuler(_tmpEuler);
 }
 
 function yawToQuat(yaw: number, pitch = 0): THREE.Quaternion {
@@ -2629,15 +2668,30 @@ export function buildLevel(
     }
   }
 
-  // Finalize single InstancedMesh for ALL guardrail posts (huge draw-call win on iPad!)
+  // Finalize single InstancedMesh for ALL guardrail posts (square brick studs on LEGO-Land!)
   if (postMatrices.length > 0) {
-    const postGeo = built.trackGeometry(new THREE.CylinderGeometry(0.18, 0.22, 1.06, 8));
+    const postGeo =
+      definition.theme === 'lego'
+        ? built.trackGeometry(new THREE.BoxGeometry(0.42, 1.06, 0.42))
+        : built.trackGeometry(new THREE.CylinderGeometry(0.18, 0.22, 1.06, 8));
     const postsInst = new THREE.InstancedMesh(postGeo, railPostMat, postMatrices.length);
     for (let i = 0; i < postMatrices.length; i++) {
       postsInst.setMatrixAt(i, postMatrices[i]);
     }
     postsInst.instanceMatrix.needsUpdate = true;
     built.group.add(postsInst);
+    if (definition.theme === 'lego') {
+      const pStudGeo = built.trackGeometry(new THREE.CylinderGeometry(0.15, 0.16, 0.14, 10));
+      const pStudInst = new THREE.InstancedMesh(pStudGeo, railPostMat, postMatrices.length);
+      const liftM = new THREE.Matrix4().makeTranslation(0, 0.58, 0);
+      const tmpPm = new THREE.Matrix4();
+      for (let i = 0; i < postMatrices.length; i++) {
+        tmpPm.copy(postMatrices[i]).multiply(liftM);
+        pStudInst.setMatrixAt(i, tmpPm);
+      }
+      pStudInst.instanceMatrix.needsUpdate = true;
+      built.group.add(pStudInst);
+    }
   }
 
   // Checkpoints (elegant open-bottom semicircular racing archways — ZERO floor clipping!)
@@ -2654,10 +2708,30 @@ export function buildLevel(
     cpGroup.add(padMesh);
 
     const pillarMat = built.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.22, metalness: 0.12 })
+      new THREE.MeshStandardMaterial({
+        color:
+          definition.theme === 'rocket'
+            ? 0x1e293b
+            : definition.theme === 'lego'
+              ? 0xfacc15
+              : 0xffffff,
+        roughness: definition.theme === 'rocket' ? 0.28 : 0.22,
+        metalness: definition.theme === 'rocket' ? 0.65 : 0.12,
+      })
     );
     const mountMat = built.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.36, metalness: 0.62 })
+      new THREE.MeshStandardMaterial({
+        color:
+          definition.theme === 'lego'
+            ? 0xef4444
+            : definition.theme === 'rocket'
+              ? 0x0ea5e9
+              : 0x334155,
+        emissive: definition.theme === 'rocket' ? 0x0369a1 : 0x000000,
+        emissiveIntensity: definition.theme === 'rocket' ? 0.5 : 0,
+        roughness: definition.theme === 'lego' ? 0.22 : 0.36,
+        metalness: definition.theme === 'rocket' ? 0.4 : 0.62,
+      })
     );
     const pillarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.34, 2.5, 12));
     const plinthGeo = built.trackGeometry(new THREE.BoxGeometry(0.86, 0.28, 0.86));
@@ -2749,88 +2823,11 @@ export function buildLevel(
     });
   }
 
-  // Grand Victory Arena Finish Portal!
+  // Grand Victory Arena Finish Portal (theme-matched for Rocket Arena & LEGO-Land!)
   const fp = definition.finishPosition;
   const fGroup = new THREE.Group();
   fGroup.position.set(fp.x, fp.y, fp.z);
   fGroup.rotation.y = definition.finishYaw;
-
-  const goldTrimMat = built.trackMaterial(
-    new THREE.MeshStandardMaterial({
-      color: 0xfacc15,
-      emissive: 0xd97706,
-      emissiveIntensity: 0.45,
-      metalness: 0.78,
-      roughness: 0.2,
-    })
-  );
-  const carpetMat = built.trackMaterial(
-    new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.55 })
-  );
-  // Red-and-gold victory carpet strip leading into the arch!
-  const carpetGeo = built.trackGeometry(new THREE.BoxGeometry(3.6, 0.06, 8.2));
-  const carpet = new THREE.Mesh(carpetGeo, carpetMat);
-  carpet.position.set(0, 0.03, 3.6);
-  const trimEdgeGeo = built.trackGeometry(new THREE.BoxGeometry(0.24, 0.07, 8.2));
-  for (const s of [-1, 1]) {
-    const te = new THREE.Mesh(trimEdgeGeo, goldTrimMat);
-    te.position.set(s * 1.9, 0.035, 3.6);
-    fGroup.add(te);
-  }
-  fGroup.add(carpet);
-
-  // Grand twin victory towers with golden trophy crystal finials!
-  const pillarGeo = built.trackGeometry(new THREE.BoxGeometry(1.3, 6.8, 1.3));
-  const finialGeo = built.trackGeometry(new THREE.OctahedronGeometry(0.75, 0));
-  const leftPillar = new THREE.Mesh(pillarGeo, checkerMat);
-  leftPillar.position.set(-3.9, 3.4, 0);
-  leftPillar.castShadow = true;
-  const rightPillar = new THREE.Mesh(pillarGeo, checkerMat);
-  rightPillar.position.set(3.9, 3.4, 0);
-  rightPillar.castShadow = true;
-  const capGeo = built.trackGeometry(new THREE.BoxGeometry(1.65, 0.45, 1.65));
-  for (const sx of [-3.9, 3.9]) {
-    const cap = new THREE.Mesh(capGeo, goldTrimMat);
-    cap.position.set(sx, 7.0, 0);
-    const fin = new THREE.Mesh(finialGeo, goldTrimMat);
-    fin.position.set(sx, 8.0, 0);
-    fGroup.add(cap, fin);
-  }
-  const topArchGeo = built.trackGeometry(new THREE.BoxGeometry(9.8, 1.35, 1.55));
-  const topArch = new THREE.Mesh(topArchGeo, checkerMat);
-  topArch.position.set(0, 6.5, 0);
-  topArch.castShadow = true;
-  fGroup.add(leftPillar, rightPillar, topArch);
-
-  // Golden perimeter trim along back & side plaza edges + 4 festive corner flagpoles!
-  const flagColors = [0xef4444, 0xfacc15, 0x22c55e, 0x38bdf8, 0xa855f7, 0xf97316];
-  const poleGeo = built.trackGeometry(new THREE.CylinderGeometry(0.08, 0.1, 4.4, 8));
-  const poleMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.4, roughness: 0.35 }));
-  const flagGeo = built.trackGeometry(new THREE.BoxGeometry(1.3, 0.78, 0.08));
-  [
-    [-4.8, -5.8],
-    [4.8, -5.8],
-    [-4.8, 5.2],
-    [4.8, 5.2],
-  ].forEach(([fx, fz], idx) => {
-    const p = new THREE.Mesh(poleGeo, poleMat);
-    p.position.set(fx, 2.2, fz);
-    const fl = new THREE.Mesh(flagGeo, built.trackMaterial(new THREE.MeshBasicMaterial({ color: flagColors[idx % flagColors.length] })));
-    fl.position.set(fx + (fx < 0 ? 0.68 : -0.68), 3.9, fz);
-    fGroup.add(p, fl);
-  });
-
-  // Festive colorful pennant flags draped along the finish arch!
-  const pennantGeo = built.trackGeometry(new THREE.ConeGeometry(0.42, 0.92, 4));
-  pennantGeo.rotateX(Math.PI);
-  for (let fi = 0; fi < 7; fi++) {
-    const fMat = built.trackMaterial(
-      new THREE.MeshBasicMaterial({ color: flagColors[fi % flagColors.length] })
-    );
-    const pen = new THREE.Mesh(pennantGeo, fMat);
-    pen.position.set(-3.0 + fi * 1.0, 5.55, 0.8);
-    fGroup.add(pen);
-  }
 
   const finR = rightDir(definition.finishYaw);
   const finQ = yawToQuat(definition.finishYaw, 0);
@@ -2848,25 +2845,10 @@ export function buildLevel(
     );
   }
 
-  const finGoalStarGeo = built.trackGeometry(createStarGeometry(1.55));
-  const finGoalStarMat = built.trackMaterial(
-    new THREE.MeshStandardMaterial({
-      color: 0xfde047,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 0.72,
-      metalness: 0.85,
-      roughness: 0.14,
-    })
-  );
-  const finStar = new THREE.Mesh(finGoalStarGeo, finGoalStarMat);
-  finStar.position.set(0, 4.05, 0);
-  fGroup.add(finStar);
-  built.finishStar = finStar;
-
   const beaconGeo = built.trackGeometry(new THREE.CylinderGeometry(1.9, 3.2, 42, 22, 1, true));
   const beaconMat = built.trackMaterial(
     new THREE.MeshBasicMaterial({
-      color: 0xfde047,
+      color: definition.theme === 'rocket' ? 0x38bdf8 : 0xfde047,
       transparent: true,
       opacity: 0.24,
       side: THREE.DoubleSide,
@@ -2879,32 +2861,238 @@ export function buildLevel(
   fGroup.add(beacon);
   built.finishBeacon = beacon;
 
-  // Grand Golden Open-Bottom Victory Archway framed cleanly between the twin towers (ZERO floor clipping!)
-  const corbelGeo = built.trackGeometry(new THREE.BoxGeometry(0.75, 0.42, 0.56));
-  for (const s of [-1, 1]) {
-    const corbel = new THREE.Mesh(corbelGeo, goldTrimMat);
-    corbel.position.set(s * 3.45, 2.65, 0);
-    fGroup.add(corbel);
-  }
-  const outerVictoryArch = new THREE.Mesh(
-    built.trackGeometry(new THREE.TorusGeometry(3.35, 0.22, 14, 36, Math.PI)),
-    goldTrimMat
-  );
-  outerVictoryArch.position.set(0, 2.65, 0);
+  if (definition.theme === 'rocket') {
+    // === ROCKET LEAGUE STADIUM GOAL FINISH PORTAL ===
+    const bluePostMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    const orangePostMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+    const whiteBarMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+    const goldMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xf59e0b, emissiveIntensity: 0.78, metalness: 0.55, roughness: 0.16 })
+    );
+    const goalNetMat = built.trackMaterial(
+      new THREE.MeshBasicMaterial({
+        map: textures.rocketGoalNetTexture,
+        color: 0xbae6fd,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    // Blue/Orange split goal-line glow strip!
+    const lStrip = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(3.9, 0.08, 0.55)), bluePostMat);
+    lStrip.position.set(-1.95, 0.04, 0);
+    const rStrip = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(3.9, 0.08, 0.55)), orangePostMat);
+    rStrip.position.set(1.95, 0.04, 0);
+    fGroup.add(lStrip, rStrip);
+    // Massive glowing goalposts & crossbar
+    const postGeo = built.trackGeometry(new THREE.BoxGeometry(0.95, 6.4, 0.95));
+    const lPost = new THREE.Mesh(postGeo, bluePostMat);
+    lPost.position.set(-3.9, 3.2, 0);
+    const rPost = new THREE.Mesh(postGeo, orangePostMat);
+    rPost.position.set(3.9, 3.2, 0);
+    const crossbar = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(8.8, 0.95, 0.95)), whiteBarMat);
+    crossbar.position.set(0, 6.3, 0);
+    fGroup.add(lPost, rPost, crossbar);
+    // Deep hexagonal energy goal net behind the goal line!
+    const netDepth = 5.4;
+    const netBack = new THREE.Mesh(built.trackGeometry(new THREE.PlaneGeometry(7.8, 6.2)), goalNetMat);
+    netBack.position.set(0, 3.1, -netDepth);
+    const netTop = new THREE.Mesh(built.trackGeometry(new THREE.PlaneGeometry(7.8, netDepth)), goalNetMat);
+    netTop.rotation.x = Math.PI / 2;
+    netTop.position.set(0, 6.2, -netDepth * 0.5);
+    const sideNetGeo = built.trackGeometry(new THREE.PlaneGeometry(netDepth, 6.2));
+    const netL = new THREE.Mesh(sideNetGeo, goalNetMat);
+    netL.rotation.y = Math.PI / 2;
+    netL.position.set(-3.9, 3.1, -netDepth * 0.5);
+    const netR = new THREE.Mesh(sideNetGeo, goalNetMat);
+    netR.rotation.y = Math.PI / 2;
+    netR.position.set(3.9, 3.1, -netDepth * 0.5);
+    fGroup.add(netBack, netTop, netL, netR);
+    // Rotating metallic Rocket League Soccer Ball above the goal!
+    const rlBall = new THREE.Mesh(
+      built.trackGeometry(new THREE.SphereGeometry(1.75, 22, 16)),
+      built.trackMaterial(new THREE.MeshStandardMaterial({ map: textures.rocketBallTexture, metalness: 0.65, roughness: 0.2 }))
+    );
+    rlBall.position.set(0, 4.05, 0);
+    fGroup.add(rlBall);
+    built.finishStar = rlBall;
+    // Twin golden 100% Full-Boost Orbs flanking the goal entrance!
+    const orbGeo = built.trackGeometry(new THREE.SphereGeometry(0.82, 14, 10));
+    const orbPadGeo = built.trackGeometry(new THREE.CylinderGeometry(1.1, 1.25, 0.24, 6));
+    const steelMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.3 }));
+    for (const sx of [-4.2, 4.2]) {
+      const pad = new THREE.Mesh(orbPadGeo, steelMat);
+      pad.position.set(sx, 0.12, 4.2);
+      const orb = new THREE.Mesh(orbGeo, goldMat);
+      orb.position.set(sx, 1.4, 4.2);
+      fGroup.add(pad, orb);
+      built.animatedProps.push({ obj: orb, baseY: 1.4, phase: sx, speed: 2.2, bobAmp: 0.26 });
+    }
+  } else if (definition.theme === 'lego') {
+    // === GIANT STACKED GLOSSY LEGO BRICK FINISH PORTAL ===
+    const mkBrick = (hex: number) =>
+      built.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          color: hex,
+          map: textures.legoBrickWallTexture,
+          roughness: 0.2,
+          metalness: 0.06,
+        })
+      );
+    const bCols = [mkBrick(0xef4444), mkBrick(0xfacc15), mkBrick(0x2563eb), mkBrick(0x22c55e), mkBrick(0xf97316)];
+    const bGeo = built.trackGeometry(new THREE.BoxGeometry(1.5, 1.4, 1.5));
+    for (const sx of [-3.9, 3.9]) {
+      for (let row = 0; row < 5; row++) {
+        const brick = new THREE.Mesh(bGeo, bCols[(row + (sx > 0 ? 2 : 0)) % bCols.length]);
+        brick.position.set(sx, 0.7 + row * 1.4, 0);
+        brick.castShadow = true;
+        fGroup.add(brick);
+      }
+    }
+    const barGeo = built.trackGeometry(new THREE.BoxGeometry(9.6, 1.45, 1.6));
+    const bar = new THREE.Mesh(barGeo, bCols[1]);
+    bar.position.set(0, 7.1, 0);
+    fGroup.add(bar);
+    // 8 giant glossy 3D LEGO studs crowning the finish arch!
+    const topStudGeo = built.trackGeometry(new THREE.CylinderGeometry(0.42, 0.45, 0.36, 14));
+    for (let si = 0; si < 8; si++) {
+      const st = new THREE.Mesh(topStudGeo, bCols[si % bCols.length]);
+      st.position.set(-3.85 + si * 1.1, 8.0, 0);
+      fGroup.add(st);
+    }
+    // Bright yellow LEGO finish carpet with red & blue stud trim!
+    const yCarpet = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(3.8, 0.08, 8.2)), bCols[1]);
+    yCarpet.position.set(0, 0.04, 3.6);
+    fGroup.add(yCarpet);
+    const finGoalStarGeo = built.trackGeometry(createStarGeometry(1.55));
+    const finGoalStarMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0xf59e0b, emissiveIntensity: 0.72, metalness: 0.85, roughness: 0.14 })
+    );
+    const finStar = new THREE.Mesh(finGoalStarGeo, finGoalStarMat);
+    finStar.position.set(0, 4.05, 0);
+    fGroup.add(finStar);
+    built.finishStar = finStar;
+  } else {
+    const goldTrimMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.45,
+        metalness: 0.78,
+        roughness: 0.2,
+      })
+    );
+    const carpetMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.55 })
+    );
+    // Red-and-gold victory carpet strip leading into the arch!
+    const carpetGeo = built.trackGeometry(new THREE.BoxGeometry(3.6, 0.06, 8.2));
+    const carpet = new THREE.Mesh(carpetGeo, carpetMat);
+    carpet.position.set(0, 0.03, 3.6);
+    const trimEdgeGeo = built.trackGeometry(new THREE.BoxGeometry(0.24, 0.07, 8.2));
+    for (const s of [-1, 1]) {
+      const te = new THREE.Mesh(trimEdgeGeo, goldTrimMat);
+      te.position.set(s * 1.9, 0.035, 3.6);
+      fGroup.add(te);
+    }
+    fGroup.add(carpet);
 
-  const innerRingMat = built.trackMaterial(
-    new THREE.MeshStandardMaterial({
-      color: 0x22d3ee,
-      emissive: 0x06b6d4,
-      emissiveIntensity: 0.72,
-    })
-  );
-  const innerVictoryArch = new THREE.Mesh(
-    built.trackGeometry(new THREE.TorusGeometry(2.94, 0.13, 12, 32, Math.PI)),
-    innerRingMat
-  );
-  innerVictoryArch.position.set(0, 2.65, 0);
-  fGroup.add(outerVictoryArch, innerVictoryArch);
+    // Grand twin victory towers with golden trophy crystal finials!
+    const pillarGeo = built.trackGeometry(new THREE.BoxGeometry(1.3, 6.8, 1.3));
+    const finialGeo = built.trackGeometry(new THREE.OctahedronGeometry(0.75, 0));
+    const leftPillar = new THREE.Mesh(pillarGeo, checkerMat);
+    leftPillar.position.set(-3.9, 3.4, 0);
+    leftPillar.castShadow = true;
+    const rightPillar = new THREE.Mesh(pillarGeo, checkerMat);
+    rightPillar.position.set(3.9, 3.4, 0);
+    rightPillar.castShadow = true;
+    const capGeo = built.trackGeometry(new THREE.BoxGeometry(1.65, 0.45, 1.65));
+    for (const sx of [-3.9, 3.9]) {
+      const cap = new THREE.Mesh(capGeo, goldTrimMat);
+      cap.position.set(sx, 7.0, 0);
+      const fin = new THREE.Mesh(finialGeo, goldTrimMat);
+      fin.position.set(sx, 8.0, 0);
+      fGroup.add(cap, fin);
+    }
+    const topArchGeo = built.trackGeometry(new THREE.BoxGeometry(9.8, 1.35, 1.55));
+    const topArch = new THREE.Mesh(topArchGeo, checkerMat);
+    topArch.position.set(0, 6.5, 0);
+    topArch.castShadow = true;
+    fGroup.add(leftPillar, rightPillar, topArch);
+
+    // Golden perimeter trim along back & side plaza edges + 4 festive corner flagpoles!
+    const flagColors = [0xef4444, 0xfacc15, 0x22c55e, 0x38bdf8, 0xa855f7, 0xf97316];
+    const poleGeo = built.trackGeometry(new THREE.CylinderGeometry(0.08, 0.1, 4.4, 8));
+    const poleMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.4, roughness: 0.35 }));
+    const flagGeo = built.trackGeometry(new THREE.BoxGeometry(1.3, 0.78, 0.08));
+    [
+      [-4.8, -5.8],
+      [4.8, -5.8],
+      [-4.8, 5.2],
+      [4.8, 5.2],
+    ].forEach(([fx, fz], idx) => {
+      const p = new THREE.Mesh(poleGeo, poleMat);
+      p.position.set(fx, 2.2, fz);
+      const fl = new THREE.Mesh(flagGeo, built.trackMaterial(new THREE.MeshBasicMaterial({ color: flagColors[idx % flagColors.length] })));
+      fl.position.set(fx + (fx < 0 ? 0.68 : -0.68), 3.9, fz);
+      fGroup.add(p, fl);
+    });
+
+    // Festive colorful pennant flags draped along the finish arch!
+    const pennantGeo = built.trackGeometry(new THREE.ConeGeometry(0.42, 0.92, 4));
+    pennantGeo.rotateX(Math.PI);
+    for (let fi = 0; fi < 7; fi++) {
+      const fMat = built.trackMaterial(
+        new THREE.MeshBasicMaterial({ color: flagColors[fi % flagColors.length] })
+      );
+      const pen = new THREE.Mesh(pennantGeo, fMat);
+      pen.position.set(-3.0 + fi * 1.0, 5.55, 0.8);
+      fGroup.add(pen);
+    }
+
+    const finGoalStarGeo = built.trackGeometry(createStarGeometry(1.55));
+    const finGoalStarMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0xfde047,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.72,
+        metalness: 0.85,
+        roughness: 0.14,
+      })
+    );
+    const finStar = new THREE.Mesh(finGoalStarGeo, finGoalStarMat);
+    finStar.position.set(0, 4.05, 0);
+    fGroup.add(finStar);
+    built.finishStar = finStar;
+
+    // Grand Golden Open-Bottom Victory Archway framed cleanly between the twin towers (ZERO floor clipping!)
+    const corbelGeo = built.trackGeometry(new THREE.BoxGeometry(0.75, 0.42, 0.56));
+    for (const s of [-1, 1]) {
+      const corbel = new THREE.Mesh(corbelGeo, goldTrimMat);
+      corbel.position.set(s * 3.45, 2.65, 0);
+      fGroup.add(corbel);
+    }
+    const outerVictoryArch = new THREE.Mesh(
+      built.trackGeometry(new THREE.TorusGeometry(3.35, 0.22, 14, 36, Math.PI)),
+      goldTrimMat
+    );
+    outerVictoryArch.position.set(0, 2.65, 0);
+
+    const innerRingMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0x22d3ee,
+        emissive: 0x06b6d4,
+        emissiveIntensity: 0.72,
+      })
+    );
+    const innerVictoryArch = new THREE.Mesh(
+      built.trackGeometry(new THREE.TorusGeometry(2.94, 0.13, 12, 32, Math.PI)),
+      innerRingMat
+    );
+    innerVictoryArch.position.set(0, 2.65, 0);
+    fGroup.add(outerVictoryArch, innerVictoryArch);
+  }
   built.group.add(fGroup);
 
   // Collectible stars (plus rare golden-rose Mega-Stars worth 5!)
@@ -3254,7 +3442,7 @@ function buildObstacle(
 
     const getState = (t: number) => {
       const ang = t * obs.speed + obs.phase;
-      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ang);
+      const q = _tmpQ1.setFromAxisAngle(_axisY, ang);
       return { x: obs.position.x, y: obs.position.y, z: obs.position.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w };
     };
 
@@ -3457,7 +3645,7 @@ function buildObstacle(
 
     const getState = (t: number) => {
       const ang = t * obs.speed + obs.phase;
-      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ang);
+      const q = _tmpQ1.setFromAxisAngle(_axisY, ang);
       return { x: obs.position.x, y: obs.position.y, z: obs.position.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w };
     };
 
@@ -3774,7 +3962,6 @@ function buildObstacle(
     const halfSpan = Math.min(segWidth * 0.46, obs.width * 0.47);
     const paddleLen = Math.max(1.8, halfSpan * 2 - 0.42);
     const yawQuat = yawToQuat(obs.yaw, 0);
-    const xAxis = new THREE.Vector3(1, 0, 0);
 
     const steelMat = built.trackMaterial(
       new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.3 })
@@ -3847,8 +4034,8 @@ function buildObstacle(
       mesh: wheelFrame,
       update: (t: number) => {
         const rotX = -(t * obs.speed + obs.phase);
-        const q = yawQuat.clone().multiply(new THREE.Quaternion().setFromAxisAngle(xAxis, rotX));
-        wheelFrame.quaternion.copy(q);
+        _tmpQ2.setFromAxisAngle(_axisX, rotX);
+        wheelFrame.quaternion.copy(yawQuat).multiply(_tmpQ2);
       },
     });
 
@@ -3871,7 +4058,8 @@ function buildObstacle(
         const a = t * obs.speed + obs.phase + k * (Math.PI / 2);
         const alongF = Math.cos(a) * wheelR;
         const upY = Math.sin(a) * wheelR;
-        const q = yawQuat.clone().multiply(new THREE.Quaternion().setFromAxisAngle(xAxis, -a));
+        _tmpQ2.setFromAxisAngle(_axisX, -a);
+        const q = _tmpQ1.copy(yawQuat).multiply(_tmpQ2);
         return {
           x: obs.position.x + f.x * alongF,
           y: hubY + upY,
@@ -3991,11 +4179,10 @@ function buildObstacle(
     }
     built.group.add(rotorGroup);
 
-    const yAxis = new THREE.Vector3(0, 1, 0);
     for (let cross = 0; cross < 2; cross++) {
       const getBladeState = (t: number) => {
         const ang = t * obs.speed + obs.phase + cross * (Math.PI / 2);
-        const q = new THREE.Quaternion().setFromAxisAngle(yAxis, ang);
+        const q = _tmpQ1.setFromAxisAngle(_axisY, ang);
         return { x: obs.position.x, y: bladeY, z: obs.position.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w };
       };
       physics.addKinematicBox(
@@ -5115,19 +5302,37 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
 
   // === 1C. ICONIC LEGO-LAND WORLD ("LEGO-Land") ===
   if (built.definition.theme === 'lego') {
-    const mkLegoMat = (color: number, roughness = 0.2, metalness = 0.06) =>
-      built.trackMaterial(new THREE.MeshStandardMaterial({ color, roughness, metalness }));
+    const mkLegoMat = (color: number, roughness = 0.2, metalness = 0.06, textured = false) =>
+      built.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          color,
+          map: textured ? textures.legoBrickWallTexture : undefined,
+          roughness,
+          metalness,
+        })
+      );
 
     const lRed = mkLegoMat(0xef4444);
+    const lRedBrick = mkLegoMat(0xef4444, 0.22, 0.06, true);
     const lBlue = mkLegoMat(0x2563eb);
     const lYellow = mkLegoMat(0xfacc15);
     const lGreen = mkLegoMat(0x16a34a);
     const lBrightGreen = mkLegoMat(0x22c55e);
+    const lGreenBrick = mkLegoMat(0x22c55e, 0.24, 0.06, true);
     const lOrange = mkLegoMat(0xf97316);
     const lWhite = mkLegoMat(0xf8fafc);
+    const lWhiteBrick = mkLegoMat(0xf8fafc, 0.22, 0.06, true);
     const lGrey = mkLegoMat(0x94a3b8);
+    const lGreyBrick = mkLegoMat(0x94a3b8, 0.24, 0.06, true);
+    const lBrown = mkLegoMat(0x92400e, 0.3);
+    const lTransBlue = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72, roughness: 0.12 })
+    );
     const lBlack = mkLegoMat(0x0f172a, 0.42);
     const lPurple = mkLegoMat(0xa855f7);
+    const lTorsoMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ map: textures.legoTorsoTexture, roughness: 0.2 })
+    );
     const lFaceMat = built.trackMaterial(
       new THREE.MeshStandardMaterial({ map: textures.legoMinifigFaceTexture, roughness: 0.2 })
     );
@@ -5288,112 +5493,143 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
       isl.add(plate, sub, bot);
       addStudGrid(isl, lBrightGreen, 6, 6, 1.55, 0.8);
 
-      const variant = Math.floor(i / 2) % 5;
+      const variant = Math.floor(i / 2) % 6;
       const sculp = new THREE.Group();
       sculp.position.y = 0.7;
       sculp.rotation.y = Math.atan2(s.mid.x - px, s.mid.z - pz);
 
       if (variant === 0) {
-        // 1. Giant Classic LEGO Minifigure facing the track!
+        // 1. Giant Classic LEGO Minifigure with printed star torso, racing cap & waving arm!
         const legGeo = built.trackGeometry(new THREE.BoxGeometry(1.15, 2.5, 1.2));
         for (const lx of [-0.66, 0.66]) {
           const leg = new THREE.Mesh(legGeo, lBlue);
           leg.position.set(lx, 1.25, 0);
           sculp.add(leg);
+          const toe = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.15, 0.52, 0.35)), lBlue);
+          toe.position.set(lx, 0.26, 0.72);
+          sculp.add(toe);
         }
         const hips = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.5, 0.55, 1.22)), lBlue);
         hips.position.y = 2.65;
-        const torso = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.6, 2.4, 1.25)), lRed);
+        const torso = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.6, 2.4, 1.25)), lTorsoMat);
         torso.position.y = 4.1;
         const armGeo = built.trackGeometry(new THREE.BoxGeometry(0.75, 2.0, 0.75));
-        for (const side of [-1, 1]) {
-          const arm = new THREE.Mesh(armGeo, lYellow);
-          arm.position.set(side * 1.68, 4.1, 0.25);
-          arm.rotation.z = side * 0.22;
-          arm.rotation.x = -0.35;
-          sculp.add(arm);
-          const hand = new THREE.Mesh(built.trackGeometry(new THREE.TorusGeometry(0.32, 0.14, 8, 12, Math.PI * 1.4)), lYellow);
-          hand.position.set(side * 1.92, 3.05, 0.68);
-          sculp.add(hand);
-        }
+        const handGeo = built.trackGeometry(new THREE.TorusGeometry(0.32, 0.14, 8, 12, Math.PI * 1.4));
+        // Static left arm
+        const lArm = new THREE.Mesh(armGeo, lYellow);
+        lArm.position.set(-1.68, 4.1, 0.2);
+        lArm.rotation.z = -0.18;
+        lArm.rotation.x = -0.25;
+        const lHand = new THREE.Mesh(handGeo, lYellow);
+        lHand.position.set(-1.88, 3.05, 0.52);
+        sculp.add(lArm, lHand);
+        // Waving right arm pivot!
+        const wavePivot = new THREE.Group();
+        wavePivot.position.set(1.5, 4.9, 0.15);
+        const rArm = new THREE.Mesh(armGeo, lYellow);
+        rArm.position.set(0.35, 0.75, 0.25);
+        rArm.rotation.z = -0.45;
+        const rHand = new THREE.Mesh(handGeo, lYellow);
+        rHand.position.set(0.78, 1.65, 0.35);
+        wavePivot.add(rArm, rHand);
+        sculp.add(wavePivot);
+        built.animatedProps.push({ obj: wavePivot, baseY: 4.9, phase: i, speed: 3.2, bobAmp: 0, spinZ: 0.45 });
+
         const neck = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.55, 0.55, 0.45, 12)), lYellow);
         neck.position.y = 5.45;
         const head = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.95, 0.95, 1.7, 18)), lFaceMat);
         head.position.y = 6.45;
-        // Rotate head so smiling face looks forward along +Z
         head.rotation.y = -Math.PI / 2;
-        const topStud = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.52, 0.52, 0.42, 14)), lYellow);
-        topStud.position.y = 7.45;
-        sculp.add(hips, torso, neck, head, topStud);
+        // Classic bright red LEGO cap with brim & stud on top!
+        const capCrown = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.98, 1.02, 0.55, 18)), lRed);
+        capCrown.position.y = 7.45;
+        const capBrim = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.5, 0.16, 0.92)), lRed);
+        capBrim.position.set(0, 7.22, 1.1);
+        const topStud = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.45, 0.45, 0.32, 14)), lRed);
+        topStud.position.y = 7.86;
+        sculp.add(hips, torso, neck, head, capCrown, capBrim, topStud);
       } else if (variant === 1) {
-        // 2. LEGO Medieval Brick Castle Tower with battlements, yellow gate & red flag!
-        const cWall = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(5.6, 4.6, 5.6)), lGrey);
+        // 2. Detailed LEGO Medieval Brick Castle with brick-molded walls, shields, twin turrets & drawbridge!
+        const cWall = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(5.6, 4.6, 5.6)), lGreyBrick);
         cWall.position.y = 2.3;
-        const gate = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.0, 2.5, 5.82)), lYellow);
-        gate.position.y = 1.25;
-        const door = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.3, 1.9, 5.9)), lBlack);
-        door.position.y = 0.95;
-        const upper = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(4.0, 3.0, 4.0)), lWhite);
+        const gate = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.1, 2.6, 5.82)), lYellow);
+        gate.position.y = 1.3;
+        const door = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.38, 2.0, 5.9)), lBrown);
+        door.position.y = 1.0;
+        const upper = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(4.0, 3.0, 4.0)), lWhiteBrick);
         upper.position.y = 6.1;
+        // Twin corner mini watchtowers + colorful shields!
+        const shieldGeo = built.trackGeometry(new THREE.BoxGeometry(0.85, 1.1, 0.16));
+        for (const [sx, sMat] of [[-1.9, lRed], [1.9, lBlue]] as Array<[number, THREE.Material]>) {
+          const sh = new THREE.Mesh(shieldGeo, sMat);
+          sh.position.set(sx, 2.8, 2.92);
+          sculp.add(sh);
+        }
         sculp.add(cWall, gate, door, upper);
-        // Brick battlements (merlons)
         const merlonGeo = built.trackGeometry(new THREE.BoxGeometry(1.1, 1.0, 1.1));
         for (const [mx, mz] of [[-2.2, -2.2], [2.2, -2.2], [-2.2, 2.2], [2.2, 2.2], [0, -2.2], [0, 2.2]]) {
-          const m = new THREE.Mesh(merlonGeo, lGrey);
+          const m = new THREE.Mesh(merlonGeo, lGreyBrick);
           m.position.set(mx, 5.05, mz);
           sculp.add(m);
         }
-        const roof = new THREE.Mesh(built.trackGeometry(new THREE.ConeGeometry(2.6, 2.6, 4)), lBlue);
+        addStudGrid(sculp, lGrey, 2, 2, 0.52, 5.62, -2.2, 2.2);
+        addStudGrid(sculp, lGrey, 2, 2, 0.52, 5.62, 2.2, 2.2);
+        const roof = new THREE.Mesh(built.trackGeometry(new THREE.ConeGeometry(2.75, 2.7, 4)), lBlue);
         roof.rotation.y = Math.PI / 4;
-        roof.position.y = 8.9;
-        const pole = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.1, 0.1, 2.2, 8)), lYellow);
+        roof.position.y = 8.95;
+        const pole = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.1, 0.1, 2.4, 8)), lYellow);
         pole.position.y = 10.6;
-        const flag = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.4, 0.9, 0.16)), lRed);
-        flag.position.set(0.7, 11.2, 0);
+        const flag = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.6, 0.92, 0.16)), lRed);
+        flag.position.set(0.8, 11.3, 0);
         sculp.add(roof, pole, flag);
       } else if (variant === 2) {
-        // 3. Classic LEGO Space Rocket with fins & orange/yellow flame bricks!
-        const rFlame1 = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.8, 1.2, 1.8)), lOrange);
-        rFlame1.position.y = 0.6;
-        const rFlame2 = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.1, 1.0, 1.1)), lYellow);
-        rFlame2.position.y = 1.6;
-        const body1 = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.4, 3.6, 2.4)), lWhite);
-        body1.position.y = 3.6;
-        const stripe = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.55, 1.2, 2.55)), lBlue);
-        stripe.position.y = 5.4;
-        const cockpit = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.2, 1.1, 2.62)), lYellow);
-        cockpit.position.y = 4.2;
-        const nose = new THREE.Mesh(built.trackGeometry(new THREE.ConeGeometry(1.8, 3.0, 4)), lRed);
+        // 3. Classic LEGO Space Rocket with brick hull, trans-blue cockpit & multi-tier flame bricks!
+        const rFlame1 = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.0, 1.1, 2.0)), lOrange);
+        rFlame1.position.y = 0.55;
+        const rFlame2 = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.3, 1.0, 1.3)), lYellow);
+        rFlame2.position.y = 1.5;
+        const rFlame3 = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.75, 0.65, 0.75)), lWhite);
+        rFlame3.position.y = 2.15;
+        const body1 = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.4, 3.8, 2.4)), lWhiteBrick);
+        body1.position.y = 3.8;
+        const stripe = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.58, 1.15, 2.58)), lBlue);
+        stripe.position.y = 5.6;
+        const cockpit = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.3, 1.2, 2.65)), lTransBlue);
+        cockpit.position.y = 4.3;
+        const nose = new THREE.Mesh(built.trackGeometry(new THREE.ConeGeometry(1.85, 3.1, 4)), lRed);
         nose.rotation.y = Math.PI / 4;
-        nose.position.y = 7.5;
-        sculp.add(rFlame1, rFlame2, body1, stripe, cockpit, nose);
-        const finGeo = built.trackGeometry(new THREE.BoxGeometry(1.3, 2.6, 0.55));
+        nose.position.y = 7.75;
+        sculp.add(rFlame1, rFlame2, rFlame3, body1, stripe, cockpit, nose);
+        const finGeo = built.trackGeometry(new THREE.BoxGeometry(1.4, 2.7, 0.55));
         for (let fi = 0; fi < 4; fi++) {
-          const fin = new THREE.Mesh(finGeo, lRed);
+          const fin = new THREE.Mesh(finGeo, lRedBrick);
           const ang = (fi * Math.PI) / 2;
-          fin.position.set(Math.cos(ang) * 1.65, 2.5, Math.sin(ang) * 1.65);
+          fin.position.set(Math.cos(ang) * 1.65, 2.6, Math.sin(ang) * 1.65);
           fin.rotation.y = -ang;
           sculp.add(fin);
         }
       } else if (variant === 3) {
-        // 4. LEGO Brick T-Rex Dinosaur with white brick teeth & yellow eyes!
-        const tail = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.6, 1.3, 3.2)), lGreen);
+        // 4. LEGO Brick T-Rex Dinosaur with dorsal spine studs, tiny arms, white teeth & yellow eyes!
+        const tail = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.6, 1.3, 3.2)), lGreenBrick);
         tail.position.set(0, 2.2, -2.5);
         for (const lx of [-1.0, 1.0]) {
-          const leg = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.1, 2.2, 1.4)), lGreen);
+          const leg = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.1, 2.2, 1.4)), lGreenBrick);
           leg.position.set(lx, 1.1, -0.3);
-          sculp.add(leg);
+          const arm = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.45, 0.45, 1.1)), lBrightGreen);
+          arm.position.set(lx * 1.25, 3.4, 1.45);
+          sculp.add(leg, arm);
         }
-        const torso = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.6, 2.5, 3.0)), lBrightGreen);
+        const torso = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.6, 2.5, 3.0)), lGreenBrick);
         torso.position.set(0, 3.2, 0.2);
         const belly = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.8, 1.8, 0.4)), lYellow);
         belly.position.set(0, 3.0, 1.68);
-        const head = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.4, 2.0, 3.1)), lBrightGreen);
+        const head = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.4, 2.0, 3.1)), lGreenBrick);
         head.position.set(0, 5.2, 1.4);
-        const jaw = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.1, 0.7, 2.2)), lGreen);
+        const jaw = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.1, 0.7, 2.2)), lGreenBrick);
         jaw.position.set(0, 4.0, 2.0);
         const teeth = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.8, 0.36, 0.32)), lWhite);
         teeth.position.set(0, 4.3, 2.9);
+        addStudGrid(sculp, lYellow, 1, 3, 0.85, 6.3, 0, 1.2);
         for (const ex of [-1.22, 1.22]) {
           const eye = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.18, 0.6, 0.6)), lYellow);
           eye.position.set(ex, 5.55, 2.1);
@@ -5402,30 +5638,79 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
           sculp.add(eye, pup);
         }
         sculp.add(tail, torso, belly, head, jaw, teeth);
-      } else {
-        // 5. Chunky LEGO Brick Race Car + Giant Primary-Color Brick Stack!
-        const carBase = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.8, 1.1, 5.2)), lRed);
-        carBase.position.set(-1.3, 1.0, 0);
-        const carCab = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.4, 1.2, 2.3)), lYellow);
-        carCab.position.set(-1.3, 2.1, -0.3);
-        const wing = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(3.1, 0.35, 0.9)), lBlue);
-        wing.position.set(-1.3, 2.1, -2.25);
-        const wheelGeo = built.trackGeometry(new THREE.CylinderGeometry(0.65, 0.65, 0.55, 14));
+      } else if (variant === 4) {
+        // 5. Upgraded LEGO Sports Car with smiling Minifigure driver, windshield, headlights & spoiler!
+        const carBase = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(3.1, 1.05, 5.8)), lRedBrick);
+        carBase.position.set(0, 0.95, 0);
+        const stripe = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.75, 1.08, 5.86)), lWhite);
+        stripe.position.set(0, 0.96, 0);
+        const hood = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.8, 0.55, 1.9)), lRed);
+        hood.position.set(0, 1.55, 1.75);
+        const windshield = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.55, 1.05, 0.28)), lTransBlue);
+        windshield.position.set(0, 1.92, 0.8);
+        windshield.rotation.x = -0.35;
+        // Smiling LEGO Minifigure driver sitting in the open cockpit!
+        const dHead = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.62, 0.62, 1.05, 14)), lFaceMat);
+        dHead.position.set(0, 2.15, -0.15);
+        dHead.rotation.y = -Math.PI / 2;
+        const dHelmet = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.68, 0.72, 0.42, 14)), lYellow);
+        dHelmet.position.set(0, 2.75, -0.15);
+        const wing = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(3.3, 0.34, 0.9)), lBlue);
+        wing.position.set(0, 2.18, -2.55);
+        const strutGeo = built.trackGeometry(new THREE.BoxGeometry(0.24, 0.8, 0.32));
+        for (const sx of [-1.0, 1.0]) {
+          const st = new THREE.Mesh(strutGeo, lYellow);
+          st.position.set(sx, 1.75, -2.55);
+          sculp.add(st);
+        }
+        // Round glowing LEGO headlight & taillight studs!
+        const lampGeo = built.trackGeometry(new THREE.CylinderGeometry(0.28, 0.28, 0.2, 10));
+        lampGeo.rotateX(Math.PI / 2);
+        const hlMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+        const tlMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+        for (const lx of [-1.05, 1.05]) {
+          const hl = new THREE.Mesh(lampGeo, hlMat);
+          hl.position.set(lx, 1.08, 2.95);
+          const tl = new THREE.Mesh(lampGeo, tlMat);
+          tl.position.set(lx, 1.08, -2.95);
+          sculp.add(hl, tl);
+        }
+        // Chunky LEGO tires with bright grey hubcaps!
+        const wheelGeo = built.trackGeometry(new THREE.CylinderGeometry(0.72, 0.72, 0.58, 16));
         wheelGeo.rotateZ(Math.PI / 2);
-        for (const [wx, wz] of [[-2.75, -1.6], [0.15, -1.6], [-2.75, 1.6], [0.15, 1.6]]) {
+        const hubGeo = built.trackGeometry(new THREE.CylinderGeometry(0.36, 0.36, 0.64, 10));
+        hubGeo.rotateZ(Math.PI / 2);
+        for (const [wx, wz] of [[-1.68, -1.7], [1.68, -1.7], [-1.68, 1.75], [1.68, 1.75]]) {
           const wh = new THREE.Mesh(wheelGeo, lBlack);
-          wh.position.set(wx, 0.65, wz);
-          sculp.add(wh);
+          wh.position.set(wx, 0.72, wz);
+          const hb = new THREE.Mesh(hubGeo, lGrey);
+          hb.position.set(wx, 0.72, wz);
+          sculp.add(wh, hb);
         }
-        // Giant stacked 2x4 LEGO bricks next to the car!
-        const stackGeo = built.trackGeometry(new THREE.BoxGeometry(2.8, 1.4, 1.8));
-        for (let bi = 0; bi < 4; bi++) {
-          const br = new THREE.Mesh(stackGeo, [lBlue, lYellow, lRed, lPurple][bi]);
-          br.position.set(2.3, 0.7 + bi * 1.42, (bi % 2 === 0 ? -0.4 : 0.4));
-          sculp.add(br);
-        }
-        addStudGrid(sculp, lPurple, 2, 1, 1.1, 6.45, 2.3, 0.4);
-        sculp.add(carBase, carCab, wing);
+        sculp.add(carBase, stripe, hood, windshield, dHead, dHelmet, wing);
+      } else {
+        // 6. Cozy LEGO Brick House with sloped red brick roof + Classic Studded LEGO Tree!
+        const hWall = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(4.4, 3.2, 4.0)), lWhiteBrick);
+        hWall.position.set(-1.1, 1.6, 0);
+        const hDoor = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.15, 2.0, 4.18)), lYellow);
+        hDoor.position.set(-1.8, 1.0, 0);
+        const hWin = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.3, 1.15, 4.18)), lTransBlue);
+        hWin.position.set(0.0, 1.9, 0);
+        const roof1 = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(5.1, 1.1, 4.8)), lRedBrick);
+        roof1.position.set(-1.1, 3.7, 0);
+        const roof2 = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(3.4, 1.1, 3.4)), lRedBrick);
+        roof2.position.set(-1.1, 4.75, 0);
+        const chim = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.95, 1.5, 0.95)), lGreyBrick);
+        chim.position.set(0.2, 5.4, -0.8);
+        // Classic tiered studded green LEGO plate tree!
+        const trunk = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.55, 0.65, 2.6, 10)), lBrown);
+        trunk.position.set(2.7, 1.3, 0.5);
+        const leaf1 = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(3.0, 1.0, 3.0)), lGreenBrick);
+        leaf1.position.set(2.7, 3.0, 0.5);
+        const leaf2 = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.0, 1.0, 2.0)), lBrightGreen);
+        leaf2.position.set(2.7, 4.0, 0.5);
+        addStudGrid(sculp, lBrightGreen, 2, 2, 0.85, 4.62, 2.7, 0.5);
+        sculp.add(hWall, hDoor, hWin, roof1, roof2, chim, trunk, leaf1, leaf2);
       }
 
       isl.add(sculp);
@@ -5529,22 +5814,167 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
       built.group.add(tower);
     }
 
-    // Floating holographic Stadium Scoreboard Jumbotron ahead of the horizon!
-    const sbFrame = new THREE.Group();
-    sbFrame.add(new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(58, 23, 3.2)), steelMat));
-    const screen = new THREE.Mesh(built.trackGeometry(new THREE.PlaneGeometry(54, 19.5)), jumbotronMat);
-    screen.position.z = 1.7;
-    const screenBack = screen.clone();
-    screenBack.position.z = -1.7;
-    screenBack.rotation.y = Math.PI;
-    sbFrame.add(screen, screenBack);
-    const sbTrimB = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(28, 0.9, 3.8)), neonBlueMat);
-    sbTrimB.position.set(-14.5, -11.6, 0);
-    const sbTrimO = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(28, 0.9, 3.8)), neonOrangeMat);
-    sbTrimO.position.set(14.5, -11.6, 0);
-    sbFrame.add(sbTrimB, sbTrimO);
-    sbFrame.position.set(centerX, maxTrackY + 30, centerZ - (maxTrackRadius + 66));
-    built.group.add(sbFrame);
+    // Helper to build a sleek, unmistakable Rocket League Octane-style Battle-Car!
+    const createRocketBattleCar = (isBlue: boolean, scale = 1.0): THREE.Group => {
+      const car = new THREE.Group();
+      const bodyMat = built.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          color: isBlue ? 0x0284c7 : 0xea580c,
+          metalness: 0.48,
+          roughness: 0.2,
+        })
+      );
+      const tMat = isBlue ? neonBlueMat : neonOrangeMat;
+      const flameOuterMat = isBlue ? neonOrangeMat : neonBlueMat;
+      const tireMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.72 }));
+      const chromeMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.16 }));
+      const hlMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+      const coreFlameMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+
+      // Low-slung main chassis + sculpted front wedge nose & splitter bumper
+      const chassis = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.55, 0.82, 5.2)), bodyMat);
+      chassis.position.y = 0.86;
+      const splitter = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.72, 0.24, 0.65)), darkDeckMat);
+      splitter.position.set(0, 0.54, 2.65);
+      const nose = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.3, 0.52, 1.95)), bodyMat);
+      nose.position.set(0, 1.18, 1.55);
+      nose.rotation.x = 0.28;
+      // Flared aerodynamic side-pods
+      const podGeo = built.trackGeometry(new THREE.BoxGeometry(0.42, 0.56, 3.0));
+      for (const sx of [-1.42, 1.42]) {
+        const pod = new THREE.Mesh(podGeo, bodyMat);
+        pod.position.set(sx, 0.78, -0.05);
+        car.add(pod);
+      }
+      // Signature white twin racing stripes down nose & roof!
+      const stripeGeo = built.trackGeometry(new THREE.BoxGeometry(0.32, 0.86, 5.26));
+      for (const sx of [-0.36, 0.36]) {
+        const st = new THREE.Mesh(stripeGeo, whiteLedMat);
+        st.position.set(sx, 0.88, 0);
+        car.add(st);
+      }
+      // Sleek dark-tinted aerodynamic canopy + roof intake scoop
+      const canopy = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.05, 0.88, 2.35)), darkDeckMat);
+      canopy.position.set(0, 1.68, -0.15);
+      const windshield = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.96, 0.78, 0.16)), built.trackMaterial(new THREE.MeshBasicMaterial({ color: isBlue ? 0x0c4a6e : 0x7c2d12 })));
+      windshield.position.set(0, 1.62, 1.02);
+      windshield.rotation.x = -0.35;
+      const scoop = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.76, 0.28, 1.05)), bodyMat);
+      scoop.position.set(0, 2.22, -0.3);
+      // Tall twin-strut GT rear wing spoiler with side endplates!
+      const strutGeo = built.trackGeometry(new THREE.BoxGeometry(0.16, 1.15, 0.34));
+      for (const sx of [-0.95, 0.95]) {
+        const st = new THREE.Mesh(strutGeo, steelMat);
+        st.position.set(sx, 1.75, -2.25);
+        car.add(st);
+      }
+      const spoiler = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.95, 0.18, 0.92)), tMat);
+      spoiler.position.set(0, 2.38, -2.35);
+      spoiler.rotation.x = 0.16;
+      const plateGeo = built.trackGeometry(new THREE.BoxGeometry(0.12, 0.52, 0.96));
+      for (const sx of [-1.48, 1.48]) {
+        const pl = new THREE.Mesh(plateGeo, bodyMat);
+        pl.position.set(sx, 2.38, -2.35);
+        car.add(pl);
+      }
+      // Twin glowing LED headlights!
+      const hlGeo = built.trackGeometry(new THREE.BoxGeometry(0.55, 0.24, 0.18));
+      for (const lx of [-0.78, 0.78]) {
+        const hl = new THREE.Mesh(hlGeo, hlMat);
+        hl.position.set(lx, 0.96, 2.66);
+        car.add(hl);
+      }
+      // Chunky racing wheels with chrome inner hubs + glowing neon team rim rings!
+      const tireGeo = built.trackGeometry(new THREE.CylinderGeometry(0.68, 0.68, 0.62, 16));
+      tireGeo.rotateZ(Math.PI / 2);
+      const hubGeo = built.trackGeometry(new THREE.CylinderGeometry(0.32, 0.32, 0.66, 10));
+      hubGeo.rotateZ(Math.PI / 2);
+      const wheelRimGeo = built.trackGeometry(new THREE.TorusGeometry(0.47, 0.085, 6, 14));
+      wheelRimGeo.rotateY(Math.PI / 2);
+      for (const [wx, wz] of [[-1.48, -1.65], [1.48, -1.65], [-1.48, 1.72], [1.48, 1.72]]) {
+        const tire = new THREE.Mesh(tireGeo, tireMat);
+        tire.position.set(wx, 0.68, wz);
+        const hub = new THREE.Mesh(hubGeo, chromeMat);
+        hub.position.set(wx, 0.68, wz);
+        const wr = new THREE.Mesh(wheelRimGeo, tMat);
+        wr.position.set(wx + (wx > 0 ? 0.33 : -0.33), 0.68, wz);
+        car.add(tire, hub, wr);
+      }
+      // Twin metallic turbo nozzles + multi-layer glowing plasma boost flames!
+      const nozGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.3, 0.45, 10));
+      nozGeo.rotateX(Math.PI / 2);
+      const flameGeo = built.trackGeometry(new THREE.ConeGeometry(0.34, 2.2, 10));
+      flameGeo.rotateX(-Math.PI / 2);
+      const coreGeo = built.trackGeometry(new THREE.ConeGeometry(0.16, 1.25, 8));
+      coreGeo.rotateX(-Math.PI / 2);
+      for (const fx of [-0.62, 0.62]) {
+        const noz = new THREE.Mesh(nozGeo, chromeMat);
+        noz.position.set(fx, 0.85, -2.75);
+        const flame = new THREE.Mesh(flameGeo, flameOuterMat);
+        flame.position.set(fx, 0.85, -4.0);
+        const core = new THREE.Mesh(coreGeo, coreFlameMat);
+        core.position.set(fx, 0.85, -3.55);
+        car.add(noz, flame, core);
+      }
+      car.add(chassis, splitter, nose, canopy, windshield, scoop, spoiler);
+      car.scale.setScalar(scale);
+      return car;
+    };
+
+    // 360° Glowing Stadium Perimeter LED Ad-Ribbon Ring (scale(-1,1,1) flips UVs & normals so text reads left-to-right from inside!)
+    const ribbonGeo = built.trackGeometry(new THREE.CylinderGeometry(archR - 4, archR - 4, 8.5, 48, 1, true));
+    ribbonGeo.scale(-1, 1, 1);
+    const ribbonMat = built.trackMaterial(
+      new THREE.MeshBasicMaterial({
+        map: textures.rocketBannerTexture,
+        side: THREE.FrontSide,
+      })
+    );
+    const ribbon = new THREE.Mesh(ribbonGeo, ribbonMat);
+    ribbon.position.set(centerX, minTrackY - 8, centerZ);
+    built.group.add(ribbon);
+
+    // 3 Flying Aerial Rocket League Battle-Cars soaring around the stadium!
+    for (let ai = 0; ai < 3; ai++) {
+      const flyer = createRocketBattleCar(ai % 2 === 0, 1.25);
+      built.group.add(flyer);
+      built.orbitProps.push({
+        obj: flyer,
+        centerX,
+        centerZ,
+        radius: Math.max(42, maxTrackRadius * 0.68) + ai * 10,
+        baseY: maxTrackY + 12 + ai * 4.5,
+        speed: 0.24 + ai * 0.04,
+        phase: (ai * Math.PI * 2) / 3,
+        bobAmp: 2.2,
+        pitchTilt: -0.28,
+      });
+    }
+
+    // Floating holographic Stadium Scoreboard Jumbotron ahead + Twin Side Jumbotrons!
+    const addScoreboard = (sx: number, sy: number, sz: number, rotY: number, scale = 1.0) => {
+      const sbFrame = new THREE.Group();
+      sbFrame.add(new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(58, 23, 3.2)), steelMat));
+      const screen = new THREE.Mesh(built.trackGeometry(new THREE.PlaneGeometry(54, 19.5)), jumbotronMat);
+      screen.position.z = 1.7;
+      const screenBack = screen.clone();
+      screenBack.position.z = -1.7;
+      screenBack.rotation.y = Math.PI;
+      sbFrame.add(screen, screenBack);
+      const sbTrimB = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(28, 0.9, 3.8)), neonBlueMat);
+      sbTrimB.position.set(-14.5, -11.6, 0);
+      const sbTrimO = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(28, 0.9, 3.8)), neonOrangeMat);
+      sbTrimO.position.set(14.5, -11.6, 0);
+      sbFrame.add(sbTrimB, sbTrimO);
+      sbFrame.position.set(sx, sy, sz);
+      sbFrame.rotation.y = rotY;
+      sbFrame.scale.setScalar(scale);
+      built.group.add(sbFrame);
+    };
+    addScoreboard(centerX, maxTrackY + 26, centerZ - (maxTrackRadius + 56), 0, 1.0);
+    // Closer side scoreboards clearly visible early on the track!
+    addScoreboard(centerX - 42, maxTrackY + 13, -38, 0.72, 0.56);
+    addScoreboard(centerX + 42, maxTrackY + 13, -38, -0.72, 0.56);
 
     // Floating Rocket League Arena Platforms with 4 unmistakable setpieces!
     const platGeo = built.trackGeometry(new THREE.CylinderGeometry(6.8, 5.4, 1.8, 6));
@@ -5572,13 +6002,6 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
 
       const isBlueTeam = Math.floor(i / 2) % 2 === 0;
       const teamMat = isBlueTeam ? neonBlueMat : neonOrangeMat;
-      const teamBodyMat = built.trackMaterial(
-        new THREE.MeshStandardMaterial({
-          color: isBlueTeam ? 0x0284c7 : 0xea580c,
-          metalness: 0.45,
-          roughness: 0.24,
-        })
-      );
 
       const isl = new THREE.Group();
       isl.add(new THREE.Mesh(platGeo, darkDeckMat));
@@ -5601,69 +6024,47 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
         sculp.add(ball, ring);
         built.animatedProps.push({ obj: ball, baseY: 3.4, phase: i, speed: 1.4, bobAmp: 0.25, spinY: 0.85 });
       } else if (variant === 1) {
-        // 2. Octane-Style Rocket Battle-Car with rear spoiler, glowing rims & rocket thruster flames!
-        const car = new THREE.Group();
-        const chassis = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.7, 1.05, 5.4)), teamBodyMat);
-        chassis.position.y = 1.05;
-        const hood = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.4, 0.65, 2.0)), teamBodyMat);
-        hood.position.set(0, 1.45, 1.45);
-        hood.rotation.x = 0.22;
-        const cabin = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.15, 0.95, 2.3)), darkDeckMat);
-        cabin.position.set(0, 1.92, -0.25);
-        // Signature tall Octane rear wing spoiler
-        const strutGeo = built.trackGeometry(new THREE.BoxGeometry(0.18, 1.05, 0.35));
-        for (const sx of [-0.92, 0.92]) {
-          const st = new THREE.Mesh(strutGeo, steelMat);
-          st.position.set(sx, 1.95, -2.25);
-          car.add(st);
-        }
-        const spoiler = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.85, 0.18, 0.88)), teamMat);
-        spoiler.position.set(0, 2.52, -2.35);
-        // 4 chunky wheels with glowing team rim rings
-        const tireGeo = built.trackGeometry(new THREE.CylinderGeometry(0.68, 0.68, 0.62, 16));
-        tireGeo.rotateZ(Math.PI / 2);
-        const wheelRimGeo = built.trackGeometry(new THREE.TorusGeometry(0.45, 0.08, 6, 14));
-        wheelRimGeo.rotateY(Math.PI / 2);
-        for (const [wx, wz] of [[-1.48, -1.65], [1.48, -1.65], [-1.48, 1.7], [1.48, 1.7]]) {
-          const tire = new THREE.Mesh(tireGeo, built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 })));
-          tire.position.set(wx, 0.68, wz);
-          const wr = new THREE.Mesh(wheelRimGeo, teamMat);
-          wr.position.set(wx + (wx > 0 ? 0.32 : -0.32), 0.68, wz);
-          car.add(tire, wr);
-        }
-        // Twin glowing rear boost exhaust flames!
-        const flameGeo = built.trackGeometry(new THREE.ConeGeometry(0.32, 1.65, 10));
-        flameGeo.rotateX(-Math.PI / 2);
-        for (const fx of [-0.62, 0.62]) {
-          const flame = new THREE.Mesh(flameGeo, isBlueTeam ? neonOrangeMat : neonBlueMat);
-          flame.position.set(fx, 0.95, -3.45);
-          car.add(flame);
-        }
-        car.add(chassis, hood, cabin, spoiler);
+        // 2. Sleek Sculpted Octane-Style Rocket Battle-Car!
+        const car = createRocketBattleCar(isBlueTeam, 1.08);
         car.rotation.x = -0.18;
-        car.position.y = 0.65;
+        car.position.y = 0.55;
         sculp.add(car);
       } else if (variant === 2) {
-        // 3. Giant Glowing Team Goal Frame with holographic energy net!
-        const postGeo = built.trackGeometry(new THREE.BoxGeometry(0.55, 5.2, 0.55));
+        // 3. Giant Glowing Team Goal Frame with luminous HEXAGONAL energy net!
+        const postGeo = built.trackGeometry(new THREE.BoxGeometry(0.62, 5.2, 0.62));
         for (const gx of [-3.6, 3.6]) {
           const post = new THREE.Mesh(postGeo, teamMat);
           post.position.set(gx, 2.6, 0);
           sculp.add(post);
         }
-        const bar = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(7.75, 0.55, 0.55)), teamMat);
+        const bar = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(7.85, 0.62, 0.62)), teamMat);
         bar.position.set(0, 5.2, 0);
+        const goalLine = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(7.2, 0.1, 0.42)), whiteLedMat);
+        goalLine.position.set(0, 0.05, 0);
         const netMat = built.trackMaterial(
           new THREE.MeshBasicMaterial({
-            color: isBlueTeam ? 0x38bdf8 : 0xf97316,
+            map: textures.rocketGoalNetTexture,
+            color: isBlueTeam ? 0x7dd3fc : 0xfdba74,
             transparent: true,
-            opacity: 0.24,
-            wireframe: true,
+            opacity: 0.72,
+            side: THREE.DoubleSide,
+            depthWrite: false,
           })
         );
-        const net = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(7.2, 5.0, 2.8, 6, 4, 3)), netMat);
-        net.position.set(0, 2.5, -1.4);
-        sculp.add(bar, net);
+        const nDepth = 3.2;
+        const backNet = new THREE.Mesh(built.trackGeometry(new THREE.PlaneGeometry(7.2, 5.0)), netMat);
+        backNet.position.set(0, 2.5, -nDepth);
+        const topNet = new THREE.Mesh(built.trackGeometry(new THREE.PlaneGeometry(7.2, nDepth)), netMat);
+        topNet.rotation.x = Math.PI / 2;
+        topNet.position.set(0, 5.0, -nDepth * 0.5);
+        const sideGeo = built.trackGeometry(new THREE.PlaneGeometry(nDepth, 5.0));
+        const lNet = new THREE.Mesh(sideGeo, netMat);
+        lNet.rotation.y = Math.PI / 2;
+        lNet.position.set(-3.6, 2.5, -nDepth * 0.5);
+        const rNet = new THREE.Mesh(sideGeo, netMat);
+        rNet.rotation.y = Math.PI / 2;
+        rNet.position.set(3.6, 2.5, -nDepth * 0.5);
+        sculp.add(bar, goalLine, backNet, topNet, lNet, rNet);
       } else {
         // 4. Classic Golden 100% Full-Boost Energy Orb Pedestal!
         const pad = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(2.1, 2.4, 0.45, 6)), steelMat);

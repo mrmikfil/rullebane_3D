@@ -91,6 +91,10 @@ export class TextureGenerator {
   public readonly legoMinifigFaceTexture: THREE.CanvasTexture;
   public readonly rocketBallTexture: THREE.CanvasTexture;
   public readonly rocketScoreboardTexture: THREE.CanvasTexture;
+  public readonly rocketGoalNetTexture: THREE.CanvasTexture;
+  public readonly rocketBannerTexture: THREE.CanvasTexture;
+  public readonly legoBrickWallTexture: THREE.CanvasTexture;
+  public readonly legoTorsoTexture: THREE.CanvasTexture;
 
   constructor(lowPower = false) {
     this.lowPower = lowPower;
@@ -114,6 +118,10 @@ export class TextureGenerator {
     this.legoMinifigFaceTexture = this.createLegoMinifigFaceTexture();
     this.rocketBallTexture = this.createRocketBallTexture();
     this.rocketScoreboardTexture = this.createRocketScoreboardTexture();
+    this.rocketGoalNetTexture = this.createRocketGoalNetTexture();
+    this.rocketBannerTexture = this.createRocketBannerTexture();
+    this.legoBrickWallTexture = this.createLegoBrickWallTexture();
+    this.legoTorsoTexture = this.createLegoTorsoTexture();
   }
 
   /** Creates a bright glossy procedural studio/sky environment map for PBR clearcoat reflections. */
@@ -2130,6 +2138,14 @@ export class TextureGenerator {
     this.legoMinifigFaceTexture.dispose();
     this.rocketBallTexture.dispose();
     this.rocketScoreboardTexture.dispose();
+    this.rocketGoalNetTexture.dispose();
+    this.rocketBannerTexture.dispose();
+    this.legoBrickWallTexture.dispose();
+    this.legoTorsoTexture.dispose();
+    if (this.mcBlocksCache) {
+      Object.values(this.mcBlocksCache).forEach((t) => t.dispose());
+      this.mcBlocksCache = null;
+    }
   }
 
   private createHazardStripeTexture(): THREE.CanvasTexture {
@@ -2292,6 +2308,126 @@ export class TextureGenerator {
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 62px system-ui, sans-serif';
     ctx.fillText('3', 407, 156);
+    return finalizeTexture(canvas, 1, 1, true);
+  }
+
+  private createRocketGoalNetTexture(): THREE.CanvasTexture {
+    // Crisp glowing hexagonal honeycomb energy net for Rocket League goals!
+    const [canvas, ctx] = makeCanvas(256, 256);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.85)';
+    ctx.lineWidth = 3.2;
+    const r = 22;
+    const dx = r * 1.5;
+    const dy = r * Math.sqrt(3);
+    for (let row = -1; row < 10; row++) {
+      for (let col = -1; col < 10; col++) {
+        const cx = col * dx;
+        const cy = row * dy + (col % 2 !== 0 ? dy * 0.5 : 0);
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const ang = (k * Math.PI) / 3;
+          const vx = cx + Math.cos(ang) * r;
+          const vy = cy + Math.sin(ang) * r;
+          if (k === 0) ctx.moveTo(vx, vy);
+          else ctx.lineTo(vx, vy);
+        }
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, 248, 248);
+    return finalizeTexture(canvas, 2, 1, true);
+  }
+
+  private createRocketBannerTexture(): THREE.CanvasTexture {
+    // Futuristic glowing stadium perimeter LED ad-ribbon!
+    const [canvas, ctx] = makeCanvas(512, 64);
+    const g = ctx.createLinearGradient(0, 0, 512, 0);
+    g.addColorStop(0, '#0284c7');
+    g.addColorStop(0.28, '#0f172a');
+    g.addColorStop(0.5, '#1e293b');
+    g.addColorStop(0.72, '#0f172a');
+    g.addColorStop(1, '#ea580c');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 64);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(0, 0, 256, 6);
+    ctx.fillRect(0, 58, 256, 6);
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(256, 0, 256, 6);
+    ctx.fillRect(256, 58, 256, 6);
+    ctx.font = 'bold 24px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillText('BLUE', 56, 33);
+    ctx.fillStyle = '#fde047';
+    ctx.fillText('⚡ ROCKET ARENA ⚡', 256, 33);
+    ctx.fillStyle = '#fed7aa';
+    ctx.fillText('ORANGE', 452, 33);
+    return finalizeTexture(canvas, 8, 1, true);
+  }
+
+  private createLegoBrickWallTexture(): THREE.CanvasTexture {
+    // Neutral glossy molded LEGO brick courses (tintable by material color!)
+    const [canvas, ctx] = makeCanvas(256, 256);
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(0, 0, 256, 256);
+    const bh = 32;
+    const bw = 64;
+    for (let row = 0; row < 8; row++) {
+      const off = (row % 2) * 32;
+      for (let x = -32; x < 288; x += bw) {
+        const bx = x + off;
+        const by = row * bh;
+        ctx.fillStyle = row % 2 === 0 ? '#ffffff' : '#e2e8f0';
+        ctx.fillRect(bx + 2, by + 2, bw - 4, bh - 4);
+        // Glossy top plastic edge highlight
+        ctx.fillStyle = 'rgba(255,255,255,0.65)';
+        ctx.fillRect(bx + 2, by + 2, bw - 4, 5);
+        // Crisp molded seam shadow
+        ctx.strokeStyle = 'rgba(15,23,42,0.28)';
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(bx + 1, by + 1, bw - 2, bh - 2);
+      }
+    }
+    return finalizeTexture(canvas, 1, 1, true);
+  }
+
+  private createLegoTorsoTexture(): THREE.CanvasTexture {
+    // Classic bright red LEGO minifigure shirt with printed yellow racing star / space emblem!
+    const [canvas, ctx] = makeCanvas(128, 128);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(0, 0, 128, 128);
+    // Crisp dark collar / belt trim
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillRect(0, 0, 128, 10);
+    ctx.fillRect(0, 114, 128, 14);
+    // Diagonal white & yellow racing stripe
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 56, 128, 16);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(0, 60, 128, 8);
+    // Bold yellow chest star badge
+    ctx.fillStyle = '#fde047';
+    ctx.strokeStyle = '#92400e';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const ang = (i * Math.PI) / 5 - Math.PI / 2;
+      const rad = i % 2 === 0 ? 22 : 10;
+      const px = 64 + Math.cos(ang) * rad;
+      const py = 62 + Math.sin(ang) * rad;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
     return finalizeTexture(canvas, 1, 1, true);
   }
 }
