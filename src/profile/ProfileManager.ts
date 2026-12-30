@@ -17,6 +17,7 @@ import {
   THEME_SHOP_ITEMS,
   TRAIL_SHOP_ITEMS,
 } from './ShopCatalog';
+import { TROPHY_CATALOG, type TrophyDef } from './TrophyCatalog';
 
 const STORAGE_KEY = 'rullebane3d_store_v1';
 
@@ -65,6 +66,8 @@ export function createBaseProfile(params: {
     records: {},
     totalLevelsCompleted: 0,
     totalPinsKnocked: 0,
+    claimedTrophies: [],
+    fastestTimeMs: null,
     updatedAt: Date.now(),
   };
 }
@@ -182,6 +185,13 @@ function sanitizeProfile(raw: unknown): Profile | null {
     typeof raw.totalLevelsCompleted === 'number' ? Math.max(0, Math.floor(raw.totalLevelsCompleted)) : 0;
   base.totalPinsKnocked =
     typeof raw.totalPinsKnocked === 'number' ? Math.max(0, Math.floor(raw.totalPinsKnocked)) : 0;
+  base.claimedTrophies = Array.isArray(raw.claimedTrophies)
+    ? Array.from(new Set(raw.claimedTrophies.filter((x): x is string => typeof x === 'string')))
+    : [];
+  base.fastestTimeMs =
+    typeof raw.fastestTimeMs === 'number' && Number.isFinite(raw.fastestTimeMs)
+      ? Math.max(0, Math.floor(raw.fastestTimeMs))
+      : null;
   base.updatedAt = typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now();
   return base;
 }
@@ -365,6 +375,9 @@ export class ProfileManager {
     p.stars += starsEarned;
     p.totalLevelsCompleted += 1;
     p.totalPinsKnocked += params.pinsKnocked;
+    if (p.fastestTimeMs === null || params.timeMs < p.fastestTimeMs) {
+      p.fastestTimeMs = params.timeMs;
+    }
     p.updatedAt = Date.now();
     this.save();
 
@@ -426,6 +439,36 @@ export class ProfileManager {
     p.updatedAt = Date.now();
     this.save();
     return { ok: true, action: unlocked ? 'equipped' : 'bought' };
+  }
+
+  public checkAndClaimTrophies(profileId: string): TrophyDef[] {
+    const p = this.data.profiles.find((x) => x.id === profileId);
+    if (!p) return [];
+    const newlyUnlocked: TrophyDef[] = [];
+    // Loop to fixed point so reward stars from one trophy immediately claim star-threshold trophies
+    let unlockedThisPass = false;
+    do {
+      unlockedThisPass = false;
+      for (const tr of TROPHY_CATALOG) {
+        if (p.claimedTrophies.includes(tr.id)) continue;
+        const prog = tr.getProgress(p);
+        if (prog.current >= prog.target) {
+          p.claimedTrophies.push(tr.id);
+          p.stars += tr.rewardStars;
+          newlyUnlocked.push(tr);
+          unlockedThisPass = true;
+        }
+      }
+    } while (unlockedThisPass);
+    if (newlyUnlocked.length > 0) {
+      p.updatedAt = Date.now();
+      this.save();
+    }
+    return newlyUnlocked;
+  }
+
+  public countClaimableOrUnlockedTrophies(profile: Profile): number {
+    return profile.claimedTrophies.length;
   }
 
   public countAffordableShopItems(profile: Profile): number {
@@ -510,6 +553,13 @@ export class ProfileManager {
           }
           cur.totalLevelsCompleted = Math.max(cur.totalLevelsCompleted, imp.totalLevelsCompleted);
           cur.totalPinsKnocked = Math.max(cur.totalPinsKnocked, imp.totalPinsKnocked);
+          cur.claimedTrophies = Array.from(new Set([...cur.claimedTrophies, ...imp.claimedTrophies]));
+          if (imp.fastestTimeMs !== null) {
+            cur.fastestTimeMs =
+              cur.fastestTimeMs === null
+                ? imp.fastestTimeMs
+                : Math.min(cur.fastestTimeMs, imp.fastestTimeMs);
+          }
           cur.updatedAt = Date.now();
         }
       }

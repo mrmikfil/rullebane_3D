@@ -14,6 +14,7 @@ import {
   getShopItemsByCategory,
 } from '../profile/ShopCatalog';
 import { ProfileManager } from '../profile/ProfileManager';
+import { TROPHY_CATALOG } from '../profile/TrophyCatalog';
 import { getThemeConfig } from '../level/ThemeConfig';
 import { getDailyDateString } from '../level/LevelGenerator';
 import { TextureGenerator } from '../textures/TextureGenerator';
@@ -112,6 +113,7 @@ export class UIManager {
   private showCreateModal = false;
   private showParentalGate = false;
   private showParentalSettings = false;
+  private showTrophiesModal = false;
   private gateA = 7;
   private gateB = 8;
   private gateError = '';
@@ -155,6 +157,15 @@ export class UIManager {
       this.toastEl?.remove();
       this.toastEl = null;
     }, durationMs);
+  }
+
+  public showFloatingPop(text: string, color = '#fde047'): void {
+    const el = document.createElement('div');
+    el.className = 'floating-pop';
+    el.style.color = color;
+    el.textContent = text;
+    document.body.appendChild(el);
+    window.setTimeout(() => el.remove(), 1100);
   }
 
   public openParentalGate(): void {
@@ -206,6 +217,10 @@ export class UIManager {
     }
     if (this.showCreateModal) {
       this.renderCreateProfileModal();
+      return;
+    }
+    if (this.showTrophiesModal) {
+      this.renderTrophiesModal();
       return;
     }
 
@@ -472,6 +487,9 @@ export class UIManager {
             🛒 Butik
             ${affordable > 0 ? `<span class="badge-dot">${affordable}</span>` : ''}
           </button>
+          <button class="btn btn-gold" id="btn-trophies" style="background:linear-gradient(180deg,#fcd34d,#d97706);">
+            🏆 Pokaler (${p.claimedTrophies.length}/${TROPHY_CATALOG.length})
+          </button>
           ${
             canPassAndPlay
               ? `<button class="btn btn-purple" id="btn-pass-play">👥 Tur-spil</button>`
@@ -519,6 +537,11 @@ export class UIManager {
       this.cb.onClickSound();
       this.previewBall = p.equippedBall;
       this.cb.onOpenShop();
+    });
+    this.root.querySelector('#btn-trophies')?.addEventListener('click', () => {
+      this.cb.onClickSound();
+      this.showTrophiesModal = true;
+      this.renderTrophiesModal();
     });
     this.root.querySelector('#btn-pass-play')?.addEventListener('click', () => {
       this.cb.onClickSound();
@@ -908,6 +931,52 @@ export class UIManager {
     `;
     this.root.querySelector('#btn-pnp-again')?.addEventListener('click', () => this.cb.onStartPassAndPlay());
     this.root.querySelector('#btn-menu')?.addEventListener('click', () => this.cb.onBackToMenu());
+  }
+
+  private renderTrophiesModal(): void {
+    const p = this.profiles.getActiveProfile();
+    if (!p) {
+      this.showTrophiesModal = false;
+      this.renderCurrent(this.lastState);
+      return;
+    }
+
+    this.root.innerHTML = `
+      <div class="overlay">
+        <div class="panel" style="max-width:860px;">
+          <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+            <button class="btn btn-slate" id="btn-close-trophies">↩ Tilbage</button>
+            <h2 style="margin:0; font-size:1.7rem;">🏆 ${escapeHtml(p.name)}s pokaler</h2>
+            <div class="star-pill">⭐ ${p.stars}</div>
+          </div>
+          <div class="trophies-grid">
+            ${TROPHY_CATALOG.map((tr) => {
+              const unlocked = p.claimedTrophies.includes(tr.id);
+              const prog = tr.getProgress(p);
+              const pct = Math.min(100, Math.round((prog.current / Math.max(1, prog.target)) * 100));
+              return `
+                <div class="trophy-card ${unlocked ? 'unlocked' : ''}">
+                  <div class="trophy-icon">${tr.icon}</div>
+                  <div style="font-weight:900; font-size:1.05rem;">${tr.name}</div>
+                  <div style="font-size:0.84rem; color:#475569; font-weight:700;">${tr.description}</div>
+                  ${
+                    unlocked
+                      ? `<div class="shop-price" style="background:#16a34a; color:#fff;">✅ +${tr.rewardStars} ⭐</div>`
+                      : `<div class="shop-price">⭐ +${tr.rewardStars} (${prog.current}/${prog.target})</div>
+                         <div class="shop-progress-bar"><div style="width:${pct}%;"></div></div>`
+                  }
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      </div>
+    `;
+    this.root.querySelector('#btn-close-trophies')?.addEventListener('click', () => {
+      this.cb.onClickSound();
+      this.showTrophiesModal = false;
+      this.renderCurrent(this.lastState);
+    });
   }
 
   private renderParentalGate(): void {

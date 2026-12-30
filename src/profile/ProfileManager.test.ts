@@ -84,4 +84,29 @@ describe('ProfileManager', () => {
     expect(overRes.ok).toBe(true);
     expect(pm2.data.profiles.length).toBe(3);
   });
+
+  it('unlocks trophies and grants bonus stars once per trophy', () => {
+    const pm = new ProfileManager(createMemoryStorage());
+    pm.recordLevelCompletion({
+      profileId: 'kasper',
+      difficulty: 'medium',
+      levelNumber: 1,
+      isDaily: false,
+      starsCollected: 20,
+      totalStarsInLevel: 20,
+      completionBonus: 18,
+      timeMs: 30000,
+      pinsKnocked: 16,
+    });
+    const kasper = pm.data.profiles.find((p) => p.id === 'kasper')!;
+    const starsBefore = kasper.stars;
+    const unlocked = pm.checkAndClaimTrophies('kasper');
+    expect(unlocked.some((t) => t.id === 'first_win')).toBe(true);
+    expect(unlocked.some((t) => t.id === 'bowling_15')).toBe(true);
+    expect(unlocked.some((t) => t.id === 'all_stars_crown')).toBe(true);
+    expect(unlocked.some((t) => t.id === 'speed_35s')).toBe(true);
+    expect(kasper.stars).toBeGreaterThan(starsBefore);
+    // Re-checking never double-awards
+    expect(pm.checkAndClaimTrophies('kasper').length).toBe(0);
+  });
 });

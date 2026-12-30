@@ -35,6 +35,24 @@ export interface ActivePin {
   mesh: THREE.Mesh;
   spawnPos: THREE.Vector3;
   knocked: boolean;
+  groupId: string;
+}
+
+export interface PinGroup {
+  id: string;
+  total: number;
+  knocked: number;
+  strikeAwarded: boolean;
+  center: THREE.Vector3;
+}
+
+export interface WindZone {
+  position: THREE.Vector3;
+  halfLength: number;
+  halfWidth: number;
+  dirX: number;
+  dirZ: number;
+  strength: number;
 }
 
 export interface PadTrigger {
@@ -90,6 +108,8 @@ export class BuiltLevel {
   public readonly powerups: ActivePowerup[] = [];
   public readonly checkpoints: ActiveCheckpoint[] = [];
   public readonly pins: ActivePin[] = [];
+  public readonly pinGroups = new Map<string, PinGroup>();
+  public readonly windZones: WindZone[] = [];
   public readonly pads: PadTrigger[] = [];
   public readonly kinematicVisuals: KinematicVisual[] = [];
   public readonly animatedProps: AnimatedProp[] = [];
@@ -256,6 +276,8 @@ export class BuiltLevel {
     this.powerups.length = 0;
     this.checkpoints.length = 0;
     this.pins.length = 0;
+    this.pinGroups.clear();
+    this.windZones.length = 0;
     this.pads.length = 0;
     this.kinematicVisuals.length = 0;
     this.animatedProps.length = 0;
@@ -362,12 +384,16 @@ function createIslandCapGeometry(): THREE.BufferGeometry {
   return new THREE.LatheGeometry(pts, 20);
 }
 
-/** Builds a seamless continuous curved/wave ribbon top mesh with ZERO overlapping seams! */
+/** Builds a watertight curved/wave/tapered/tilted ribbon mesh with flush flat end-caps! */
 function buildRibbonGeometry(
   samples: Vec3[],
   yaws: number[],
-  width: number,
-  thickness: number
+  midWidth: number,
+  thickness: number,
+  startWidth = midWidth,
+  endWidth = midWidth,
+  sampleWidths?: number[],
+  sampleRolls?: number[]
 ): { topGeo: THREE.BufferGeometry; sideGeo: THREE.BufferGeometry } {
   const topPos: number[] = [];
   const topUv: number[] = [];
@@ -377,8 +403,11 @@ function buildRibbonGeometry(
   const sideUv: number[] = [];
   const sideIdx: number[] = [];
 
-  const hw = width * 0.5;
   let distAccum = 0;
+  const lastIdx = samples.length - 1;
+  const tmpRight = new THREE.Vector3();
+  const tmpUp = new THREE.Vector3();
+  const tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   for (let i = 0; i < samples.length; i++) {
     const p = samples[i];
@@ -386,27 +415,40 @@ function buildRibbonGeometry(
       const prev = samples[i - 1];
       distAccum += Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z);
     }
-    const r = rightDir(yaws[i]);
-    const lx = p.x - r.x * hw;
-    const lz = p.z - r.z * hw;
-    const rx = p.x + r.x * hw;
-    const rz = p.z + r.z * hw;
+
+    let w = sampleWidths?.[i] ?? midWidth;
+    if (!sampleWidths) {
+      if (i === 0) w = startWidth;
+      else if (i === 1 && samples.length > 3) w = startWidth + (midWidth - startWidth) * 0.55;
+      else if (i === lastIdx) w = endWidth;
+      else if (i === lastIdx - 1 && samples.length > 3) w = endWidth + (midWidth - endWidth) * 0.55;
+    }
+
+    const roll = sampleRolls?.[i] ?? 0;
+    tmpEuler.set(0, yaws[i], roll, 'YXZ');
+    tmpRight.set(1, 0, 0).applyEuler(tmpEuler);
+    tmpUp.set(0, 1, 0).applyEuler(tmpEuler);
+
+    const hw = w * 0.5;
+    const lx = p.x - tmpRight.x * hw;
+    const ly = p.y - tmpRight.y * hw;
+    const lz = p.z - tmpRight.z * hw;
+    const rx = p.x + tmpRight.x * hw;
+    const ry = p.y + tmpRight.y * hw;
+    const rz = p.z + tmpRight.z * hw;
     const vCoord = distAccum / 10;
 
-    // Top vertices (left, right)
-    topPos.push(lx, p.y, lz, rx, p.y, rz);
+    topPos.push(lx, ly, lz, rx, ry, rz);
     topUv.push(0, vCoord, 1, vCoord);
 
-    // Side skirt vertices: left top, left bot, right top, right bot
     sidePos.push(
-      lx, p.y, lz, lx, p.y - thickness, lz,
-      rx, p.y, rz, rx, p.y - thickness, rz
+      lx, ly, lz, lx - tmpUp.x * thickness, ly - tmpUp.y * thickness, lz - tmpUp.z * thickness,
+      rx, ry, rz, rx - tmpUp.x * thickness, ry - tmpUp.y * thickness, rz - tmpUp.z * thickness
     );
     sideUv.push(0, 1, 0, 0, 0, 1, 0, 0);
 
-    if (i < samples.length - 1) {
+    if (i < lastIdx) {
       const base = i * 2;
-      // Top quad (upward normal +Y)
       topIdx.push(base, base + 1, base + 2);
       topIdx.push(base + 1, base + 3, base + 2);
 
@@ -417,8 +459,18 @@ function buildRibbonGeometry(
       // Right outer skirt
       sideIdx.push(sb + 2, sb + 3, sb + 6);
       sideIdx.push(sb + 3, sb + 7, sb + 6);
+      // Solid underside
+      sideIdx.push(sb + 1, sb + 5, sb + 3);
+      sideIdx.push(sb + 3, sb + 5, sb + 7);
     }
   }
+
+  // Front & back solid end-caps
+  sideIdx.push(0, 1, 2);
+  sideIdx.push(1, 3, 2);
+  const eb = lastIdx * 4;
+  sideIdx.push(eb, eb + 2, eb + 1);
+  sideIdx.push(eb + 1, eb + 2, eb + 3);
 
   const topGeo = new THREE.BufferGeometry();
   topGeo.setAttribute('position', new THREE.Float32BufferAttribute(topPos, 3));
@@ -696,32 +748,58 @@ export function buildLevel(
   };
 
   for (const seg of definition.segments) {
-    if ((seg.kind === 'curve' || seg.kind === 's_curve' || seg.kind === 'wave_hills') && seg.samples.length >= 2) {
-      // Single continuous ribbon mesh = ZERO overlapping seams or z-fighting!
+    if (
+      (seg.kind === 'curve' ||
+        seg.kind === 's_curve' ||
+        seg.kind === 'wave_hills' ||
+        seg.kind === 'narrow_beam' ||
+        seg.kind === 'tilted_deck') &&
+      seg.samples.length >= 2
+    ) {
+      // Single continuous watertight ribbon mesh with exact endpoint yaw lock, width blend & banking twist!
       const yaws: number[] = [];
       for (let i = 0; i < seg.samples.length; i++) {
-        if (seg.kind === 's_curve') {
-          // Compute exact local tangent yaw along S-curve samples
-          const prev = seg.samples[Math.max(0, i - 1)];
-          const next = seg.samples[Math.min(seg.samples.length - 1, i + 1)];
+        if (i === 0) {
+          yaws.push(seg.startYaw);
+        } else if (i === seg.samples.length - 1) {
+          yaws.push(seg.endYaw);
+        } else if (seg.kind === 's_curve') {
+          const prev = seg.samples[i - 1];
+          const next = seg.samples[i + 1];
           yaws.push(Math.atan2(-(next.x - prev.x), -(next.z - prev.z)));
         } else {
           const t = i / (seg.samples.length - 1);
           yaws.push(seg.startYaw + (seg.endYaw - seg.startYaw) * t);
         }
       }
-      const { topGeo, sideGeo } = buildRibbonGeometry(seg.samples, yaws, seg.width, seg.thickness);
+      const prevSeg = definition.segments[seg.index - 1];
+      const nextSeg = definition.segments[seg.index + 1];
+      const startW = prevSeg ? prevSeg.width : seg.width;
+      const endW = nextSeg && !nextSeg.gapLength ? nextSeg.width : seg.width;
+      const { topGeo, sideGeo } = buildRibbonGeometry(
+        seg.samples,
+        yaws,
+        seg.width,
+        seg.thickness,
+        startW,
+        endW,
+        seg.sampleWidths,
+        seg.sampleRolls
+      );
       built.trackGeometry(topGeo);
       built.trackGeometry(sideGeo);
 
-      const topMesh = new THREE.Mesh(topGeo, trackTopMat);
+      const topMesh = new THREE.Mesh(
+        topGeo,
+        seg.kind === 'narrow_beam' ? woodBridgeMat : trackTopMat
+      );
       topMesh.receiveShadow = true;
       topMesh.castShadow = true;
       const sideMesh = new THREE.Mesh(sideGeo, trackSideMat);
       sideMesh.receiveShadow = true;
       built.group.add(topMesh, sideMesh);
 
-      // Physics sub-box colliders seamlessly aligned under the ribbon
+      // Physics sub-box colliders seamlessly aligned under the ribbon (with exact roll & width!)
       const friction =
         definition.difficulty === 'easy' && definition.theme === 'ice' ? 0.45 : theme.friction;
       for (let i = 0; i < seg.samples.length - 1; i++) {
@@ -734,7 +812,13 @@ export function buildLevel(
         const subLen = Math.hypot(horiz, dy) + 0.25;
         const subYaw = Math.atan2(-dx, -dz);
         const pitch = Math.atan2(dy, Math.max(0.01, horiz));
-        const q = yawToQuat(subYaw, pitch);
+        const midRoll = seg.sampleRolls
+          ? (seg.sampleRolls[i] + seg.sampleRolls[i + 1]) * 0.5
+          : 0;
+        const midWidth = seg.sampleWidths
+          ? (seg.sampleWidths[i] + seg.sampleWidths[i + 1]) * 0.5
+          : seg.width;
+        const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, subYaw, midRoll, 'YXZ'));
         const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
         const midX = (a.x + b.x) * 0.5;
         const midY = (a.y + b.y) * 0.5;
@@ -744,7 +828,7 @@ export function buildLevel(
           center.x,
           center.y,
           center.z,
-          seg.width * 0.5,
+          midWidth * 0.5,
           seg.thickness * 0.5,
           subLen * 0.5,
           { x: q.x, y: q.y, z: q.z, w: q.w },
@@ -752,7 +836,7 @@ export function buildLevel(
           0.08
         );
 
-        // Guardrail bars following the curve smoothly
+        // Guardrail bars following the curve/tilt smoothly
         if (seg.guardrails !== 'none') {
           const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
           const railW = 0.42;
@@ -760,7 +844,7 @@ export function buildLevel(
           const rBarGeo = built.trackGeometry(new THREE.BoxGeometry(railW, 0.34, subLen * 0.96));
           for (const s of seg.guardrails === 'both' ? [-1, 1] : seg.guardrails === 'left' ? [-1] : [1]) {
             const rp = new THREE.Vector3(midX, midY, midZ)
-              .addScaledVector(right, s * (seg.width * 0.5 - railW * 0.45))
+              .addScaledVector(right, s * (midWidth * 0.5 - railW * 0.45))
               .addScaledVector(up, railH * 0.6);
             const rMesh = new THREE.Mesh(rBarGeo, guardrailMat);
             rMesh.position.copy(rp);
@@ -876,7 +960,7 @@ export function buildLevel(
         seg.thickness,
         seg.startYaw,
         0,
-        'both'
+        definition.difficulty === 'hard' ? 'none' : 'both'
       );
 
       // Landing target decal pad on catch deck
@@ -888,6 +972,36 @@ export function buildLevel(
         seg.start.z + f.z * (gapLen + 3.2)
       );
       built.group.add(targetPad);
+    } else if (seg.kind === 'trampoline_run') {
+      // 3 suspended glowing spring trampoline pads leading to the wide landing deck!
+      const f = forwardDir(seg.startYaw);
+      const gapLen = seg.gapLength ?? 18.6;
+      const landCenterDist = gapLen + seg.length * 0.5;
+      addDeckSlab(
+        seg.start.x + f.x * landCenterDist,
+        seg.start.y,
+        seg.start.z + f.z * landCenterDist,
+        seg.width,
+        seg.length,
+        seg.thickness,
+        seg.startYaw,
+        0,
+        definition.difficulty === 'hard' ? 'none' : 'both'
+      );
+      // Add solid cylinder collider directly under each trampoline pad in obstacles loop below
+      for (const obs of seg.obstacles) {
+        if (obs.kind === 'jump_pad') {
+          physics.addStaticCylinder(
+            obs.position.x,
+            obs.position.y - 0.5,
+            obs.position.z,
+            0.5,
+            obs.width * 0.54,
+            0.5,
+            0.1
+          );
+        }
+      }
     } else if (seg.kind === 'ramp_up' || seg.kind === 'ramp_down' || seg.kind === 'steep_hill_up' || seg.kind === 'steep_hill_down') {
       const horizLen = seg.length;
       const slopeLen = Math.hypot(horizLen, seg.elevationDelta);
@@ -1549,7 +1663,74 @@ function buildObstacle(
         },
       });
     }
+  } else if (obs.kind === 'wind_fan') {
+    // Giant colorful spinning wind fan pushing a gentle sideways breeze across the track!
+    const side = obs.phase >= 0 ? -1 : 1; // fan sits on left (-1) blowing right (+1), or vice versa
+    const pushDir = -side;
+    const g = new THREE.Group();
+    const fanX = obs.position.x + r.x * side * (obs.width * 0.5 + 1.8);
+    const fanY = obs.position.y + 1.8;
+    const fanZ = obs.position.z + r.z * side * (obs.width * 0.5 + 1.8);
+    g.position.set(fanX, fanY, fanZ);
+    g.rotation.y = obs.yaw + (side === -1 ? Math.PI / 2 : -Math.PI / 2);
+
+    const frameMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.45, roughness: 0.35 })
+    );
+    const housingGeo = built.trackGeometry(new THREE.TorusGeometry(2.0, 0.28, 12, 28));
+    const housing = new THREE.Mesh(housingGeo, frameMat);
+    const standGeo = built.trackGeometry(new THREE.CylinderGeometry(0.32, 0.48, 2.0, 12));
+    const stand = new THREE.Mesh(standGeo, frameMat);
+    stand.position.y = -2.0;
+    g.add(housing, stand);
+
+    const blades = new THREE.Group();
+    const bladeGeo = built.trackGeometry(new THREE.BoxGeometry(0.62, 1.75, 0.14));
+    const bladeMat = built.trackMaterial(
+      new THREE.MeshPhysicalMaterial({ color: 0x22d3ee, emissive: 0x0891b2, emissiveIntensity: 0.35, clearcoat: 0.8 })
+    );
+    for (let bi = 0; bi < 4; bi++) {
+      const a = (bi * Math.PI) / 2;
+      const b = new THREE.Mesh(bladeGeo, bladeMat);
+      b.position.set(Math.cos(a) * 0.9, Math.sin(a) * 0.9, 0.12);
+      b.rotation.z = a + Math.PI / 2;
+      blades.add(b);
+    }
+    const hub = new THREE.Mesh(built.trackGeometry(new THREE.SphereGeometry(0.42, 12, 10)), bladeMat);
+    blades.add(hub);
+    g.add(blades);
+    built.group.add(g);
+    built.animatedProps.push({ obj: blades, baseY: 0, phase: 0, speed: 0, bobAmp: 0, spinZ: 6.5 });
+
+    // Translucent breezy air streaks flowing across the track
+    const streakGeo = built.trackGeometry(new THREE.BoxGeometry(obs.width * 0.85, 0.12, 0.22));
+    const streakMat = built.trackMaterial(
+      new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.5 })
+    );
+    for (let si = 0; si < 3; si++) {
+      const streak = new THREE.Mesh(streakGeo, streakMat);
+      streak.position.set(obs.position.x, obs.position.y + 0.9 + si * 0.75, obs.position.z + (si - 1) * 1.4);
+      streak.rotation.y = obs.yaw;
+      built.group.add(streak);
+    }
+
+    built.windZones.push({
+      position: new THREE.Vector3(obs.position.x, obs.position.y + 1.0, obs.position.z),
+      halfLength: 3.6,
+      halfWidth: obs.width * 0.55,
+      dirX: r.x * pushDir,
+      dirZ: r.z * pushDir,
+      strength: obs.speed,
+    });
   } else if (obs.kind === 'bowling_pins') {
+    const groupId = obs.id;
+    built.pinGroups.set(groupId, {
+      id: groupId,
+      total: 6,
+      knocked: 0,
+      strikeAwarded: false,
+      center: new THREE.Vector3(obs.position.x, obs.position.y + 1.2, obs.position.z),
+    });
     const rows = [
       { d: 0, offsets: [0] },
       { d: 1.05, offsets: [-0.58, 0.58] },
@@ -1566,7 +1747,7 @@ function buildObstacle(
         built.group.add(mesh);
 
         const entry = physics.addDynamicPin(px, py, pz, 0.65, 0.25);
-        built.pins.push({ entry, mesh, spawnPos: new THREE.Vector3(px, py, pz), knocked: false });
+        built.pins.push({ entry, mesh, spawnPos: new THREE.Vector3(px, py, pz), knocked: false, groupId });
       }
     }
   }

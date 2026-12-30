@@ -110,6 +110,9 @@ export class ParticleSystem {
       this.spawn(pos.x + rx, pos.y - 0.2, pos.z + rz, rx * 1.5, 1.9 + Math.random(), rz * 1.5, c, 0.75, 0.85, 1.5);
     } else if (trail === 'snowflakes') {
       this.spawn(pos.x + rx * 1.4, pos.y, pos.z + rz * 1.4, rx, -0.4, rz, 0xf8fafc, 0.7, 0.65, -2.5);
+    } else if (trail === 'confetti') {
+      const c = RAINBOW_COLORS[Math.floor(Math.random() * RAINBOW_COLORS.length)];
+      this.spawn(pos.x + rx * 1.2, pos.y + 0.1, pos.z + rz * 1.2, rx * 4, 2.2 + Math.random() * 1.8, rz * 4, c, 0.85, 0.9, -6.5);
     }
   }
 
@@ -189,21 +192,21 @@ export class ParticleSystem {
     }
   }
 
-  public burstConfetti(pos: THREE.Vector3): void {
-    for (let i = 0; i < 60; i++) {
+  public burstConfetti(pos: THREE.Vector3, count = 60): void {
+    for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = 2 + Math.random() * 8;
       const c = RAINBOW_COLORS[i % RAINBOW_COLORS.length];
       this.spawn(
         pos.x,
-        pos.y + 2.5,
+        pos.y + 2.2,
         pos.z,
         Math.cos(a) * spd,
-        6 + Math.random() * 8,
+        5 + Math.random() * 8,
         Math.sin(a) * spd,
         c,
-        1.6 + Math.random() * 0.8,
-        1.1,
+        1.5 + Math.random() * 0.8,
+        1.05,
         -9
       );
     }

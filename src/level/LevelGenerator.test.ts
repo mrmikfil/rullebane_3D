@@ -46,6 +46,26 @@ describe('LevelGenerator', () => {
               expect(seg.dropHeight).toBeGreaterThanOrEqual(4.0);
               expect(seg.dropHeight).toBeLessThanOrEqual(7.5);
             }
+            if (seg.kind === 's_curve') {
+              // C1 smooth seam: first step must stay nearly tangent to startYaw (no diagonal gap!)
+              expect(seg.startYaw).toBeCloseTo(seg.endYaw, 5);
+              const dx = seg.samples[1].x - seg.samples[0].x;
+              const dz = seg.samples[1].z - seg.samples[0].z;
+              const firstYaw = Math.atan2(-dx, -dz);
+              expect(Math.abs(firstYaw - seg.startYaw)).toBeLessThan((8 * Math.PI) / 180);
+            }
+            if (seg.kind === 'narrow_beam') {
+              expect(seg.sampleWidths).toBeDefined();
+              expect(seg.sampleWidths!.length).toBe(seg.samples.length);
+              expect(Math.min(...seg.sampleWidths!)).toBeGreaterThanOrEqual(1.4);
+              expect(Math.min(...seg.sampleWidths!)).toBeLessThan(seg.width);
+            }
+            if (seg.kind === 'tilted_deck') {
+              expect(seg.sampleRolls).toBeDefined();
+              expect(seg.sampleRolls![0]).toBe(0);
+              expect(seg.sampleRolls![seg.sampleRolls!.length - 1]).toBe(0);
+              expect(Math.max(...seg.sampleRolls!.map(Math.abs))).toBeGreaterThan(0.1);
+            }
           }
 
           // Track progresses monotonically toward -Z overall (no self-intersection)

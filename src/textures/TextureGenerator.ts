@@ -158,6 +158,16 @@ export class TextureGenerator {
       clearcoatRoughness = 0.06;
       emissive = 0x38bdf8;
       emissiveIntensity = 0.2;
+    } else if (skin === 'galaxy') {
+      metalness = 0.3;
+      roughness = 0.14;
+      clearcoat = 1.0;
+      clearcoatRoughness = 0.08;
+      emissive = 0x4f46e5;
+      emissiveIntensity = 0.28;
+    } else if (skin === 'dino') {
+      roughness = 0.32;
+      clearcoat = 0.65;
     } else if (skin === 'basketball') {
       roughness = 0.55;
       clearcoat = 0.25;
@@ -533,6 +543,66 @@ export class TextureGenerator {
         for (const [x, y, r] of dots) {
           ctx.beginPath();
           ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        break;
+      }
+      case 'dino': {
+        const g = ctx.createLinearGradient(0, 0, 0, 256);
+        g.addColorStop(0, '#4ade80');
+        g.addColorStop(0.55, '#16a34a');
+        g.addColorStop(1, '#14532d');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 512, 256);
+        // Cute dino dorsal stripes & warm yellow belly spots
+        ctx.fillStyle = '#065f46';
+        for (let x = 24; x < 512; x += 64) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x + 28, 72);
+          ctx.lineTo(x - 28, 72);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.fillStyle = '#bbf7d0';
+        const spots: Array<[number, number, number]> = [
+          [70, 128, 22], [170, 162, 18], [260, 118, 25],
+          [340, 168, 20], [430, 125, 22], [115, 200, 16], [390, 202, 16],
+        ];
+        for (const [x, y, r] of spots) {
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        break;
+      }
+      case 'galaxy': {
+        const g = ctx.createLinearGradient(0, 0, 512, 256);
+        g.addColorStop(0, '#0f172a');
+        g.addColorStop(0.35, '#312e81');
+        g.addColorStop(0.68, '#7e22ce');
+        g.addColorStop(1, '#0c4a6e');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 512, 256);
+        // Soft nebula clouds
+        const n1 = ctx.createRadialGradient(160, 110, 10, 160, 110, 120);
+        n1.addColorStop(0, 'rgba(232,121,249,0.55)');
+        n1.addColorStop(1, 'rgba(232,121,249,0)');
+        ctx.fillStyle = n1;
+        ctx.fillRect(0, 0, 320, 240);
+        const n2 = ctx.createRadialGradient(370, 150, 10, 370, 150, 110);
+        n2.addColorStop(0, 'rgba(34,211,238,0.5)');
+        n2.addColorStop(1, 'rgba(34,211,238,0)');
+        ctx.fillStyle = n2;
+        ctx.fillRect(220, 20, 290, 236);
+        // Twinkling stars
+        for (let i = 0; i < 85; i++) {
+          const sx = (i * 97 + 13) % 512;
+          const sy = (i * 53 + 19) % 256;
+          const sr = i % 7 === 0 ? 3.4 : i % 3 === 0 ? 2.2 : 1.3;
+          ctx.fillStyle = i % 5 === 0 ? '#fde047' : '#ffffff';
+          ctx.beginPath();
+          ctx.arc(sx, sy, sr, 0, Math.PI * 2);
           ctx.fill();
         }
         break;

@@ -27,7 +27,9 @@ export type BallSkinId =
   | 'pixel'
   | 'gold'
   | 'smiley'
-  | 'ladybug';
+  | 'ladybug'
+  | 'dino'
+  | 'galaxy';
 
 export type TrailId =
   | 'none'
@@ -35,7 +37,8 @@ export type TrailId =
   | 'stardust'
   | 'fire'
   | 'bubbles'
-  | 'snowflakes';
+  | 'snowflakes'
+  | 'confetti';
 
 export type SoundPackId = 'standard' | 'cartoon' | 'retro' | 'space';
 
@@ -53,6 +56,7 @@ export type SegmentKind =
   | 'steep_hill_up'
   | 'steep_hill_down'
   | 'drop_fall'
+  | 'trampoline_run'
   | 'bridge'
   | 'gap'
   | 'moving_platform_h'
@@ -61,6 +65,8 @@ export type SegmentKind =
   | 'split_path'
   | 'wave_hills'
   | 'pinball_zone'
+  | 'narrow_beam'
+  | 'tilted_deck'
   | 'gauntlet'
   | 'checkpoint'
   | 'finish';
@@ -72,6 +78,7 @@ export type ObstacleKind =
   | 'sweeper'
   | 'pendulum'
   | 'sliding_gate'
+  | 'wind_fan'
   | 'bowling_pins'
   | 'slalom_bumper';
 
@@ -143,6 +150,10 @@ export interface SegmentData {
   checkpointIndex?: number;
   /** Center line points used for smooth progress & nearest track lookup */
   samples: Vec3[];
+  /** Optional per-sample width (for tapered narrow choke-points) */
+  sampleWidths?: number[];
+  /** Optional per-sample roll angle in radians (for sideways tilted/banked tracks) */
+  sampleRolls?: number[];
   obstacles: ObstacleData[];
   movingPlatform?: MovingPlatformData;
   /** Bounding circle radius around midpoint for fast overlap checks */
@@ -200,6 +211,8 @@ export interface Profile {
   records: Record<string, LevelRecord>;
   totalLevelsCompleted: number;
   totalPinsKnocked: number;
+  claimedTrophies: string[];
+  fastestTimeMs: number | null;
   updatedAt: number;
 }
 

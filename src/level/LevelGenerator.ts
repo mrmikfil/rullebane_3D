@@ -65,13 +65,13 @@ export function generateLevel(options: {
   const maxJumpDist = computeMaxJumpDistance(difficulty, theme);
   const maxAllowedGap = difficulty === 'easy' ? maxJumpDist * 0.34 : difficulty === 'medium' ? maxJumpDist * 0.52 : maxJumpDist * 0.65;
 
-  const baseWidth = difficulty === 'easy' ? 8.8 : difficulty === 'medium' ? 6.6 : 4.8;
+  const baseWidth = difficulty === 'easy' ? 8.6 : difficulty === 'medium' ? 5.2 : 3.6;
   const segmentCount =
     difficulty === 'easy'
       ? 9 + Math.min(4, Math.floor(levelNumber / 3))
       : difficulty === 'medium'
         ? 11 + Math.min(5, Math.floor(levelNumber / 3))
-        : 13 + Math.min(6, Math.floor(levelNumber / 3));
+        : 14 + Math.min(6, Math.floor(levelNumber / 2));
 
   const segments: SegmentData[] = [];
   const stars: StarData[] = [];
@@ -95,17 +95,26 @@ export function generateLevel(options: {
 
   const pickGuardrails = (segKind: SegmentKind): SegmentData['guardrails'] => {
     if (segKind === 'start' || segKind === 'checkpoint' || segKind === 'finish') return 'both';
-    if (segKind === 'gap' || segKind === 'moving_platform_h' || segKind === 'moving_platform_v') {
+    if (
+      segKind === 'gap' ||
+      segKind === 'drop_fall' ||
+      segKind === 'trampoline_run' ||
+      segKind === 'narrow_beam' ||
+      segKind === 'tilted_deck' ||
+      segKind === 'moving_platform_h' ||
+      segKind === 'moving_platform_v'
+    ) {
       return 'none';
     }
     if (difficulty === 'easy') {
       return segKind === 'bridge' ? 'both' : rng.chance(0.85) ? 'both' : 'none';
     }
     if (difficulty === 'medium') {
-      if (segKind === 'curve' || segKind === 'halfpipe') return 'both';
-      return rng.chance(0.45) ? 'both' : 'none';
+      if (segKind === 'bridge' || segKind === 'gauntlet') return 'none';
+      if (segKind === 'halfpipe') return 'both';
+      return rng.chance(0.2) ? 'both' : 'none';
     }
-    // Hard: mostly no guardrails except start/checkpoint/finish
+    // Hard: NO guardrails on gameplay segments — real balance & steering challenge!
     return 'none';
   };
 
@@ -213,7 +222,7 @@ export function generateLevel(options: {
     addStar({ x: 0, y: 1.15, z: -7 - i * 2.5 });
   }
 
-  // Track pool of segment types by difficulty (rich mix of curves, steep hills, drops & moving gauntlets!)
+  // Track pool of segment types by difficulty (rich mix of curves, steep hills, drops, trampolines & moving gauntlets!)
   const pool: SegmentKind[] =
     difficulty === 'easy'
       ? [
@@ -222,7 +231,10 @@ export function generateLevel(options: {
           'steep_hill_up',
           'steep_hill_down',
           'drop_fall',
+          'trampoline_run',
           'gauntlet',
+          'narrow_beam',
+          'tilted_deck',
           'wave_hills',
           'halfpipe',
           'pinball_zone',
@@ -237,7 +249,10 @@ export function generateLevel(options: {
             'steep_hill_up',
             'steep_hill_down',
             'drop_fall',
+            'trampoline_run',
             'gauntlet',
+            'narrow_beam',
+            'tilted_deck',
             'moving_platform_h',
             'moving_platform_v',
             'wave_hills',
@@ -253,7 +268,10 @@ export function generateLevel(options: {
             'steep_hill_up',
             'steep_hill_down',
             'drop_fall',
+            'trampoline_run',
             'gauntlet',
+            'narrow_beam',
+            'tilted_deck',
             'moving_platform_h',
             'moving_platform_v',
             'wave_hills',
@@ -276,6 +294,8 @@ export function generateLevel(options: {
   let hasCurve = false;
   let hasElevation = false;
   let hasGauntlet = false;
+  let hasNarrow = false;
+  let hasTilt = false;
 
   for (let s = 0; s < segmentCount; s++) {
     // Place guaranteed safe checkpoints at ~1/3 and ~2/3 progress
@@ -305,10 +325,13 @@ export function generateLevel(options: {
       kind = rng.pick(pool);
     }
 
-    // Guarantee every level gets curves, steep elevation/drops & moving obstacles!
+    // Guarantee every level gets curves, steep elevation/drops & moving obstacles,
+    // and every Medium/Hard level gets narrow choke-points & sideways tilted tracks!
     if (s === segmentCount - 2 && !hasCurve) kind = 's_curve';
     if (s === segmentCount - 3 && !hasElevation) kind = 'steep_hill_down';
     if (s === Math.floor(segmentCount * 0.5) && !hasGauntlet) kind = 'gauntlet';
+    if (difficulty !== 'easy' && s === 2 && !hasNarrow) kind = 'narrow_beam';
+    if (difficulty !== 'easy' && s === Math.floor(segmentCount * 0.6) && !hasTilt) kind = 'tilted_deck';
 
     // Keep overall vertical altitude comfortably bounded
     if ((kind === 'ramp_up' || kind === 'steep_hill_up') && cursor.y > 11) {
@@ -337,6 +360,8 @@ export function generateLevel(options: {
       hasElevation = true;
     }
     if (kind === 'gauntlet') hasGauntlet = true;
+    if (kind === 'narrow_beam') hasNarrow = true;
+    if (kind === 'tilted_deck') hasTilt = true;
 
     const fBefore = forwardDir(yaw);
     const rBefore = rightDir(yaw);
@@ -363,22 +388,23 @@ export function generateLevel(options: {
         addStar({ x: pt.x, y: pt.y + 1.15, z: pt.z });
       }
     } else if (kind === 's_curve') {
-      // Sweeping S-curve double-bend ribbon with stars lining the racing apex!
+      // C1-smooth double-bend ribbon (starts & ends flush with startYaw!)
       const len = rng.range(26, 32);
-      const steps = 14;
+      const steps = 18;
       const startYaw = yaw;
-      const seg = buildSegmentBase('s_curve', len, baseWidth + 1.0, 0, 0);
+      const seg = buildSegmentBase('s_curve', len, baseWidth + 0.4, 0, 0);
       const firstDir = yaw > 0.2 ? -1 : yaw < -0.2 ? 1 : rng.chance(0.5) ? 1 : -1;
-      const swingAmp = rng.range(0.46, 0.68) * firstDir;
+      const swingAmp = rng.range(0.42, 0.62) * firstDir;
       const stepLen = len / steps;
       const sSamples: Vec3[] = [{ ...seg.start }];
       let px = seg.start.x;
       let pz = seg.start.z;
       for (let i = 1; i <= steps; i++) {
-        const t = i / steps;
+        const tMid = (i - 0.5) / steps;
+        const envelope = Math.sin(tMid * Math.PI);
         const localYaw = Math.max(
           -MAX_CUMULATIVE_YAW,
-          Math.min(MAX_CUMULATIVE_YAW, startYaw + Math.sin(t * Math.PI * 2) * swingAmp)
+          Math.min(MAX_CUMULATIVE_YAW, startYaw + envelope * Math.sin(tMid * Math.PI * 2) * 1.35 * swingAmp)
         );
         const f = forwardDir(localYaw);
         px += f.x * stepLen;
@@ -392,7 +418,7 @@ export function generateLevel(options: {
       cursor = { ...seg.end };
       yaw = seg.endYaw;
 
-      for (const idx of [3, 7, 11]) {
+      for (const idx of [4, 9, 14]) {
         const pt = sSamples[idx];
         addStar({ x: pt.x, y: pt.y + 1.2, z: pt.z });
       }
@@ -431,7 +457,6 @@ export function generateLevel(options: {
       const catchLen = 13;
       const seg = buildSegmentBase('drop_fall', catchLen, Math.max(baseWidth + 1.8, 8.8), -dropH, 0, launchGap);
       seg.dropHeight = dropH;
-      // Add a crisp lower-deck sample right at landing edge so dynamic death plane stays safely below
       const landPt: Vec3 = {
         x: seg.start.x + fBefore.x * launchGap,
         y: seg.end.y,
@@ -439,7 +464,6 @@ export function generateLevel(options: {
       };
       seg.samples = [seg.start, landPt, seg.mid, seg.end];
 
-      // Cascade of 4 stars tracing the drop arc!
       for (let i = 0; i < 4; i++) {
         const frac = (i + 0.5) / 4;
         addStar({
@@ -448,15 +472,117 @@ export function generateLevel(options: {
           z: seg.start.z + fBefore.z * (launchGap * frac + 0.6),
         });
       }
+    } else if (kind === 'trampoline_run') {
+      // 3 chained spring trampolines suspended over the sky leading to a safe landing deck!
+      const padSpacing = 6.2;
+      const totalGap = padSpacing * 3;
+      const landingLen = 10;
+      const seg = buildSegmentBase('trampoline_run', landingLen, Math.max(baseWidth + 1.0, 8.0), 0, 0, totalGap);
+      for (let ti = 0; ti < 3; ti++) {
+        const dist = 3.0 + ti * padSpacing;
+        seg.obstacles.push({
+          id: `obs_${obsIdCounter++}`,
+          kind: 'jump_pad',
+          position: {
+            x: seg.start.x + fBefore.x * dist,
+            y: seg.start.y,
+            z: seg.start.z + fBefore.z * dist,
+          },
+          yaw: seg.startYaw,
+          width: 4.8,
+          speed: 14.5,
+          phase: ti,
+          range: padSpacing,
+        });
+        addStar({
+          x: seg.start.x + fBefore.x * (dist + padSpacing * 0.5),
+          y: seg.start.y + 3.2,
+          z: seg.start.z + fBefore.z * (dist + padSpacing * 0.5),
+        });
+      }
+    } else if (kind === 'narrow_beam') {
+      // Narrow tapered choke-point with open edges — careful steering required!
+      const len = rng.range(18, 22);
+      const steps = 12;
+      const narrowW = difficulty === 'easy' ? 3.6 : difficulty === 'medium' ? 2.1 : 1.55;
+      const seg = buildSegmentBase('narrow_beam', len, baseWidth, 0, 0);
+      seg.guardrails = 'none';
+      const nSamples: Vec3[] = [];
+      const sampleWidths: number[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const dist = len * t;
+        nSamples.push({
+          x: seg.start.x + fBefore.x * dist,
+          y: seg.start.y,
+          z: seg.start.z + fBefore.z * dist,
+        });
+        let w = narrowW;
+        if (i === 0) w = baseWidth;
+        else if (i === 1) w = narrowW + (baseWidth - narrowW) * 0.58;
+        else if (i === 2) w = narrowW + (baseWidth - narrowW) * 0.22;
+        else if (i === steps - 2) w = narrowW + (baseWidth - narrowW) * 0.22;
+        else if (i === steps - 1) w = narrowW + (baseWidth - narrowW) * 0.58;
+        else if (i === steps) w = baseWidth;
+        sampleWidths.push(w);
+      }
+      seg.samples = nSamples;
+      seg.sampleWidths = sampleWidths;
+      for (const idx of [3, 6, 9]) {
+        const pt = nSamples[idx];
+        addStar({ x: pt.x, y: pt.y + 1.2, z: pt.z });
+      }
+    } else if (kind === 'tilted_deck') {
+      // Sideways banked / tilted track — compensate against gravity so you don't slide off!
+      const len = rng.range(22, 28);
+      const steps = 14;
+      const seg = buildSegmentBase('tilted_deck', len, baseWidth + 0.6, 0, 0);
+      const tiltDir = rng.chance(0.5) ? 1 : -1;
+      const tiltAmp = difficulty === 'easy' ? 0.16 : difficulty === 'medium' ? 0.27 : 0.34;
+      seg.guardrails = difficulty === 'easy' ? (tiltDir > 0 ? 'left' : 'right') : 'none';
+
+      const tSamples: Vec3[] = [];
+      const sampleRolls: number[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const dist = len * t;
+        tSamples.push({
+          x: seg.start.x + fBefore.x * dist,
+          y: seg.start.y,
+          z: seg.start.z + fBefore.z * dist,
+        });
+        const roll =
+          i === 0 || i === steps
+            ? 0
+            : difficulty === 'hard'
+              ? Math.sin(t * Math.PI * 2) * tiltAmp * tiltDir
+              : Math.sin(t * Math.PI) * tiltAmp * tiltDir;
+        sampleRolls.push(roll);
+      }
+      seg.samples = tSamples;
+      seg.sampleRolls = sampleRolls;
+
+      for (const idx of [4, 7, 10]) {
+        const pt = tSamples[idx];
+        const rollAt = sampleRolls[idx];
+        const highSide = rollAt >= 0 ? 1 : -1;
+        const lat = highSide * Math.min(1.4, seg.width * 0.22);
+        addStar({
+          x: pt.x + rBefore.x * lat,
+          y: pt.y + Math.abs(Math.sin(rollAt) * lat) + 1.25,
+          z: pt.z + rBefore.z * lat,
+        });
+      }
     } else if (kind === 'gauntlet') {
-      // Exciting corridor with 3 moving obstacles (pendulums, sliding gates, pushers, sweepers)!
+      // Exciting corridor with 3 moving obstacles (pendulums, sliding gates, wind fans, pushers, sweepers)!
       const len = rng.range(24, 28);
       const width = difficulty === 'easy' ? Math.max(baseWidth, 9.2) : baseWidth + 1.2;
       const seg = buildSegmentBase('gauntlet', len, width, 0, 0);
-      const speedMul = difficulty === 'easy' ? 0.62 : difficulty === 'medium' ? 0.98 : 1.32;
-      const obsKinds: Array<'pendulum' | 'sliding_gate' | 'pusher_wall' | 'sweeper'> = [
+      const speedMul = difficulty === 'easy' ? 0.62 : difficulty === 'medium' ? 1.05 : 1.48;
+      const obsKinds: Array<'pendulum' | 'sliding_gate' | 'pusher_wall' | 'sweeper' | 'wind_fan'> = [
         'pendulum',
         'sliding_gate',
+        'wind_fan',
         'pusher_wall',
         'sweeper',
       ];
@@ -483,8 +609,15 @@ export function generateLevel(options: {
               : okind === 'sweeper'
                 ? seg.width * 0.84
                 : seg.width,
-          speed: (okind === 'sweeper' ? 1.15 : 1.25) * speedMul,
-          phase: oi * 1.45,
+          speed:
+            okind === 'wind_fan'
+              ? difficulty === 'easy'
+                ? 7.5
+                : difficulty === 'medium'
+                  ? 12.0
+                  : 18.5
+              : (okind === 'sweeper' ? 1.15 : 1.25) * speedMul,
+          phase: okind === 'wind_fan' ? (oi % 2 === 0 ? 1 : -1) : oi * 1.45,
           range: seg.width * 0.34,
         });
       }
@@ -517,7 +650,7 @@ export function generateLevel(options: {
         z: seg.mid.z,
       });
     } else if (kind === 'bridge') {
-      const width = difficulty === 'easy' ? 5.6 : difficulty === 'medium' ? 4.0 : 2.9;
+      const width = difficulty === 'easy' ? 5.6 : difficulty === 'medium' ? 3.1 : 2.15;
       const len = rng.range(13, 18);
       const seg = buildSegmentBase('bridge', len, width, 0, 0);
       for (let i = 1; i <= 2; i++) {

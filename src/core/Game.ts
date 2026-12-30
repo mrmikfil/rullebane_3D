@@ -56,6 +56,8 @@ export class Game {
   private fallsCount = 0;
   private starsCollected = 0;
   private pinsKnocked = 0;
+  private starCombo = 0;
+  private lastStarPickupMs = 0;
   private elapsedLevelMs = 0;
   private simTime = 0;
   private accumulator = 0;
@@ -362,6 +364,8 @@ export class Game {
     this.fallsCount = 0;
     this.starsCollected = 0;
     this.pinsKnocked = 0;
+    this.starCombo = 0;
+    this.lastStarPickupMs = 0;
     this.elapsedLevelMs = 0;
     this.simTime = 0;
     this.accumulator = 0;
@@ -442,6 +446,7 @@ export class Game {
         this.sound.playBuy();
         this.input.rumble(0.35, 110);
         this.ui.showToast(`🎉 ${item.icon} ${item.name} købt!`);
+        this.notifyNewTrophies(p.id);
       } else {
         this.sound.playClick();
       }
@@ -546,6 +551,16 @@ export class Game {
       gotCrown: saved.gotCrown,
       pinsKnocked: this.pinsKnocked,
     });
+    this.notifyNewTrophies(p.id);
+  }
+
+  private notifyNewTrophies(profileId: string): void {
+    const trophies = this.profiles.checkAndClaimTrophies(profileId);
+    if (trophies.length > 0) {
+      const t = trophies[0];
+      this.sound.playPowerup();
+      this.ui.showFloatingPop(`🏆 ${t.name} +${t.rewardStars}⭐`, '#fde047');
+    }
   }
 
   private setState(
@@ -622,6 +637,16 @@ export class Game {
         st.collected = true;
         st.mesh.visible = false;
         this.starsCollected += 1;
+        const nowMs = performance.now();
+        if (nowMs - this.lastStarPickupMs < 1300) {
+          this.starCombo += 1;
+        } else {
+          this.starCombo = 1;
+        }
+        this.lastStarPickupMs = nowMs;
+        if (this.starCombo === 3 || this.starCombo === 5 || this.starCombo === 8) {
+          this.ui.showFloatingPop(`🔥 x${this.starCombo}!`, '#fb923c');
+        }
         this.sound.playStar();
         this.input.rumble(0.18, 55);
         this.particles.burstStars(st.mesh.position, 10);
@@ -649,7 +674,7 @@ export class Game {
       }
     }
 
-    // Bowling pins knock detection (bonus joy + stars!)
+    // Bowling pins knock detection + STRIKE +5⭐ bonus!
     for (const pin of this.currentLevel.pins) {
       if (pin.knocked) continue;
       const t = pin.entry.body.translation();
@@ -660,6 +685,35 @@ export class Game {
         this.sound.playPinKnock();
         this.input.rumble(0.22, 65);
         this.particles.burstStars(new THREE.Vector3(t.x, t.y, t.z), 5);
+
+        const group = this.currentLevel.pinGroups.get(pin.groupId);
+        if (group && !group.strikeAwarded) {
+          group.knocked += 1;
+          if (group.knocked >= group.total) {
+            group.strikeAwarded = true;
+            const prof = this.profiles.getActiveProfile();
+            if (prof) {
+              this.profiles.addStars(prof.id, 5);
+            }
+            this.sound.playPowerup();
+            this.input.rumble(0.45, 160);
+            this.particles.burstConfetti(group.center, 32);
+            this.ui.showFloatingPop('🎳 STRIKE! +5 ⭐', '#4ade80');
+          }
+        }
+      }
+    }
+
+    // Wind fan lateral breeze push!
+    for (const wz of this.currentLevel.windZones) {
+      const dx = Math.abs(pos.x - wz.position.x);
+      const dz = Math.abs(pos.z - wz.position.z);
+      if (dx < wz.halfWidth + 1.0 && dz < wz.halfLength && Math.abs(pos.y - wz.position.y) < 3.5) {
+        const mass = this.ball.body.mass();
+        this.ball.body.applyImpulse(
+          { x: wz.dirX * wz.strength * mass * dt, y: 0, z: wz.dirZ * wz.strength * mass * dt },
+          true
+        );
       }
     }
 
@@ -683,6 +737,7 @@ export class Game {
           this.sound.playBoost();
           this.cameraCtrl.addShake(0.16);
           this.input.rumble(0.35, 120);
+          this.ui.showFloatingPop('💨 TURBO!', '#22d3ee');
         } else if (pad.kind === 'slalom_bumper') {
           const len = Math.max(0.01, hDist);
           this.ball.applyBumperImpulse(dx / len, dz / len, pad.speed);
