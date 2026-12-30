@@ -55,6 +55,8 @@ export type SegmentKind =
   | 'moving_platform_v'
   | 'halfpipe'
   | 'split_path'
+  | 'wave_hills'
+  | 'pinball_zone'
   | 'checkpoint'
   | 'finish';
 

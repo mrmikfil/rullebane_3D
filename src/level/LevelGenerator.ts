@@ -218,7 +218,6 @@ export function generateLevel(options: {
     difficulty === 'easy'
       ? [
           'straight',
-          'straight',
           'curve',
           'ramp_up',
           'ramp_down',
@@ -226,6 +225,8 @@ export function generateLevel(options: {
           'gap',
           'bridge',
           'split_path',
+          'wave_hills',
+          'pinball_zone',
         ]
       : difficulty === 'medium'
         ? [
@@ -239,6 +240,8 @@ export function generateLevel(options: {
             'moving_platform_v',
             'halfpipe',
             'split_path',
+            'wave_hills',
+            'pinball_zone',
           ]
         : [
             'straight',
@@ -251,6 +254,8 @@ export function generateLevel(options: {
             'moving_platform_v',
             'split_path',
             'halfpipe',
+            'wave_hills',
+            'pinball_zone',
           ];
 
   const checkpointIndices = new Set<number>([
@@ -459,6 +464,72 @@ export function generateLevel(options: {
           z: seg.start.z + fBefore.z * d + rBefore.z * sideOffset,
         });
       }
+    } else if (kind === 'wave_hills') {
+      // Joyful smooth undulating rollercoaster hills!
+      const len = 24;
+      const seg = buildSegmentBase('wave_hills', len, baseWidth + 0.8, 0, 0);
+      const waveSamples: Vec3[] = [];
+      const steps = 16;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const dist = len * t;
+        const h = Math.sin(t * Math.PI * 2) * 1.45 * (1 - Math.abs(t * 2 - 1) * 0.25);
+        waveSamples.push({
+          x: seg.start.x + fBefore.x * dist,
+          y: seg.start.y + h,
+          z: seg.start.z + fBefore.z * dist,
+        });
+      }
+      seg.samples = waveSamples;
+      // Stars floating above each gentle wave crest & trough
+      for (let i = 0; i < 3; i++) {
+        const idx = 3 + i * 5;
+        const pt = waveSamples[idx];
+        addStar({ x: pt.x, y: pt.y + 1.35, z: pt.z });
+      }
+    } else if (kind === 'pinball_zone') {
+      // Extra-wide playful bumper arena with bonus stars in the middle!
+      const len = 18;
+      const width = baseWidth + 3.4;
+      const seg = buildSegmentBase('pinball_zone', len, width, 0, 0);
+      const dMid = len * 0.5;
+      const diamond: Array<[number, number]> = [
+        [0, -4.0],
+        [-2.8, 0],
+        [2.8, 0],
+        [0, 4.0],
+      ];
+      for (const [lat, along] of diamond) {
+        seg.obstacles.push({
+          id: `obs_${obsIdCounter++}`,
+          kind: 'slalom_bumper',
+          position: {
+            x: seg.start.x + fBefore.x * (dMid + along) + rBefore.x * lat,
+            y: seg.start.y,
+            z: seg.start.z + fBefore.z * (dMid + along) + rBefore.z * lat,
+          },
+          yaw: seg.startYaw,
+          width: 1.5,
+          speed: 0,
+          phase: 0,
+          range: 0,
+        });
+      }
+      addStar({
+        x: seg.start.x + fBefore.x * dMid,
+        y: seg.start.y + 1.25,
+        z: seg.start.z + fBefore.z * dMid,
+      });
+      addStar({
+        x: seg.start.x + fBefore.x * (dMid - 2.1),
+        y: seg.start.y + 1.25,
+        z: seg.start.z + fBefore.z * (dMid - 2.1),
+      });
+      addStar({
+        x: seg.start.x + fBefore.x * (dMid + 2.1),
+        y: seg.start.y + 1.25,
+        z: seg.start.z + fBefore.z * (dMid + 2.1),
+      });
     } else {
       // Straight segment populated with rich obstacle variety
       const len = rng.range(15, 21);

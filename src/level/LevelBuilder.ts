@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { LevelDefinition, ObstacleData, PowerupType, SegmentData } from '../types';
+import type { LevelDefinition, ObstacleData, PowerupType, SegmentData, Vec3 } from '../types';
 import { PhysicsWorld, type DynamicPinEntry } from '../physics/PhysicsWorld';
 import { TextureGenerator } from '../textures/TextureGenerator';
 import { getThemeConfig } from './ThemeConfig';
@@ -61,6 +61,28 @@ export interface TrackSampleInfo {
   slopeY: number;
 }
 
+interface AnimatedProp {
+  obj: THREE.Object3D;
+  baseY: number;
+  phase: number;
+  speed: number;
+  bobAmp?: number;
+  spinY?: number;
+  spinZ?: number;
+}
+
+interface OrbitBird {
+  group: THREE.Group;
+  centerX: number;
+  centerZ: number;
+  radius: number;
+  baseY: number;
+  speed: number;
+  phase: number;
+  leftWing: THREE.Mesh;
+  rightWing: THREE.Mesh;
+}
+
 export class BuiltLevel {
   public readonly group = new THREE.Group();
   public readonly definition: LevelDefinition;
@@ -70,7 +92,8 @@ export class BuiltLevel {
   public readonly pins: ActivePin[] = [];
   public readonly pads: PadTrigger[] = [];
   public readonly kinematicVisuals: KinematicVisual[] = [];
-  public readonly animatedProps: Array<{ obj: THREE.Object3D; baseY: number; phase: number; speed: number; spin?: number }> = [];
+  public readonly animatedProps: AnimatedProp[] = [];
+  public readonly birds: OrbitBird[] = [];
   public finishBeacon!: THREE.Mesh;
   public finishStar?: THREE.Mesh;
   private textures: TextureGenerator;
@@ -148,39 +171,49 @@ export class BuiltLevel {
   }
 
   public updateVisuals(time: number, dt: number): void {
-    // Scroll living textures
     this.textures.boostTexture.offset.y = -time * 1.4;
     this.textures.lavaLakeTexture.offset.x = time * 0.015;
     this.textures.lavaLakeTexture.offset.y = time * 0.01;
+    this.textures.auroraTexture.offset.x = time * 0.03;
 
-    // Animate kinematic meshes
     for (const kv of this.kinematicVisuals) {
       kv.update(time);
     }
 
-    // Bob & rotate balloons, clouds, planets, beach balls, islands
     for (const prop of this.animatedProps) {
-      prop.obj.position.y = prop.baseY + Math.sin(time * prop.speed + prop.phase) * 1.25;
-      if (prop.spin) {
-        prop.obj.rotation.y += prop.spin * dt;
+      if (prop.bobAmp !== 0) {
+        prop.obj.position.y = prop.baseY + Math.sin(time * prop.speed + prop.phase) * (prop.bobAmp ?? 1.0);
       }
+      if (prop.spinY) prop.obj.rotation.y += prop.spinY * dt;
+      if (prop.spinZ) prop.obj.rotation.z += prop.spinZ * dt;
     }
 
-    // Spin & bob collectible stars with halos
+    // Gentle gliding birds circling overhead
+    for (const b of this.birds) {
+      const ang = time * b.speed + b.phase;
+      b.group.position.set(
+        b.centerX + Math.cos(ang) * b.radius,
+        b.baseY + Math.sin(time * 0.8 + b.phase) * 1.2,
+        b.centerZ + Math.sin(ang) * b.radius
+      );
+      b.group.rotation.y = -ang;
+      const flap = Math.sin(time * 5.2 + b.phase * 2) * 0.42;
+      b.leftWing.rotation.z = flap;
+      b.rightWing.rotation.z = -flap;
+    }
+
     for (const st of this.stars) {
       if (st.collected) continue;
       st.mesh.rotation.y = time * 2.5 + st.phase;
       st.mesh.position.y = st.basePos.y + Math.sin(time * 3.2 + st.phase) * 0.24;
     }
 
-    // Animate powerups
     for (const pw of this.powerups) {
       if (pw.collected) continue;
       pw.group.rotation.y = time * 2.1 + pw.phase;
       pw.group.position.y = pw.basePos.y + Math.sin(time * 2.9 + pw.phase) * 0.28;
     }
 
-    // Sync dynamic bowling pins from physics
     for (const pin of this.pins) {
       const t = pin.entry.body.translation();
       const r = pin.entry.body.rotation();
@@ -188,7 +221,6 @@ export class BuiltLevel {
       pin.mesh.quaternion.set(r.x, r.y, r.z, r.w);
     }
 
-    // Update pad cooldowns & juicy pop animations
     for (const pad of this.pads) {
       if (pad.cooldown > 0) pad.cooldown = Math.max(0, pad.cooldown - dt);
       if (pad.kind === 'jump_pad') {
@@ -200,12 +232,10 @@ export class BuiltLevel {
       }
     }
 
-    // Animate checkpoint rings
     for (const cp of this.checkpoints) {
       cp.ringMesh.rotation.z = cp.activated ? time * 2.4 : time * 0.65;
     }
 
-    // Animate finish beacon pulse & golden trophy star
     if (this.finishBeacon) {
       const mat = this.finishBeacon.material as THREE.MeshBasicMaterial;
       mat.opacity = 0.2 + Math.sin(time * 3.5) * 0.08;
@@ -218,12 +248,8 @@ export class BuiltLevel {
 
   public dispose(): void {
     this.group.parent?.remove(this.group);
-    for (const geo of this.ownedGeometries) {
-      geo.dispose();
-    }
-    for (const mat of this.ownedMaterials) {
-      mat.dispose();
-    }
+    for (const geo of this.ownedGeometries) geo.dispose();
+    for (const mat of this.ownedMaterials) mat.dispose();
     this.ownedGeometries.length = 0;
     this.ownedMaterials.length = 0;
     this.stars.length = 0;
@@ -233,6 +259,7 @@ export class BuiltLevel {
     this.pads.length = 0;
     this.kinematicVisuals.length = 0;
     this.animatedProps.length = 0;
+    this.birds.length = 0;
     this.trackSamplesFlat.length = 0;
   }
 }
@@ -275,7 +302,6 @@ function createStarGeometry(scale = 1): THREE.BufferGeometry {
   return geo;
 }
 
-/** Real curved bowling pin silhouette via LatheGeometry! */
 function createBowlingPinGeometry(): THREE.BufferGeometry {
   const profile: THREE.Vector2[] = [
     new THREE.Vector2(0.0, -0.65),
@@ -288,7 +314,125 @@ function createBowlingPinGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.16, 0.62),
     new THREE.Vector2(0.0, 0.66),
   ];
-  return new THREE.LatheGeometry(profile, 18);
+  return new THREE.LatheGeometry(profile, 20);
+}
+
+/** Smooth teardrop hot-air balloon silhouette */
+function createBalloonGeometry(): THREE.BufferGeometry {
+  const pts: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, -3.5),
+    new THREE.Vector2(0.65, -3.4),
+    new THREE.Vector2(1.15, -2.5),
+    new THREE.Vector2(2.2, -1.0),
+    new THREE.Vector2(3.15, 0.6),
+    new THREE.Vector2(3.25, 1.9),
+    new THREE.Vector2(2.6, 3.1),
+    new THREE.Vector2(1.3, 3.9),
+    new THREE.Vector2(0.0, 4.15),
+  ];
+  return new THREE.LatheGeometry(pts, 24);
+}
+
+/** Smooth curved floating island underside */
+function createIslandUndersideGeometry(): THREE.BufferGeometry {
+  const pts: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, -5.2),
+    new THREE.Vector2(0.65, -4.6),
+    new THREE.Vector2(1.65, -3.5),
+    new THREE.Vector2(2.8, -2.2),
+    new THREE.Vector2(3.75, -0.9),
+    new THREE.Vector2(4.2, -0.2),
+    new THREE.Vector2(4.1, 0.0),
+    new THREE.Vector2(0.0, 0.0),
+  ];
+  return new THREE.LatheGeometry(pts, 20);
+}
+
+/** Smooth rounded grassy/snowy overhanging island cap */
+function createIslandCapGeometry(): THREE.BufferGeometry {
+  const pts: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, -0.5),
+    new THREE.Vector2(4.1, -0.5),
+    new THREE.Vector2(4.7, -0.25),
+    new THREE.Vector2(4.85, 0.12),
+    new THREE.Vector2(4.55, 0.45),
+    new THREE.Vector2(3.2, 0.72),
+    new THREE.Vector2(0.0, 0.8),
+  ];
+  return new THREE.LatheGeometry(pts, 20);
+}
+
+/** Builds a seamless continuous curved/wave ribbon top mesh with ZERO overlapping seams! */
+function buildRibbonGeometry(
+  samples: Vec3[],
+  yaws: number[],
+  width: number,
+  thickness: number
+): { topGeo: THREE.BufferGeometry; sideGeo: THREE.BufferGeometry } {
+  const topPos: number[] = [];
+  const topUv: number[] = [];
+  const topIdx: number[] = [];
+
+  const sidePos: number[] = [];
+  const sideUv: number[] = [];
+  const sideIdx: number[] = [];
+
+  const hw = width * 0.5;
+  let distAccum = 0;
+
+  for (let i = 0; i < samples.length; i++) {
+    const p = samples[i];
+    if (i > 0) {
+      const prev = samples[i - 1];
+      distAccum += Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z);
+    }
+    const r = rightDir(yaws[i]);
+    const lx = p.x - r.x * hw;
+    const lz = p.z - r.z * hw;
+    const rx = p.x + r.x * hw;
+    const rz = p.z + r.z * hw;
+    const vCoord = distAccum / 10;
+
+    // Top vertices (left, right)
+    topPos.push(lx, p.y, lz, rx, p.y, rz);
+    topUv.push(0, vCoord, 1, vCoord);
+
+    // Side skirt vertices: left top, left bot, right top, right bot
+    sidePos.push(
+      lx, p.y, lz, lx, p.y - thickness, lz,
+      rx, p.y, rz, rx, p.y - thickness, rz
+    );
+    sideUv.push(0, 1, 0, 0, 0, 1, 0, 0);
+
+    if (i < samples.length - 1) {
+      const base = i * 2;
+      // Top quad (upward normal +Y)
+      topIdx.push(base, base + 1, base + 2);
+      topIdx.push(base + 1, base + 3, base + 2);
+
+      const sb = i * 4;
+      // Left outer skirt
+      sideIdx.push(sb, sb + 4, sb + 1);
+      sideIdx.push(sb + 1, sb + 4, sb + 5);
+      // Right outer skirt
+      sideIdx.push(sb + 2, sb + 3, sb + 6);
+      sideIdx.push(sb + 3, sb + 7, sb + 6);
+    }
+  }
+
+  const topGeo = new THREE.BufferGeometry();
+  topGeo.setAttribute('position', new THREE.Float32BufferAttribute(topPos, 3));
+  topGeo.setAttribute('uv', new THREE.Float32BufferAttribute(topUv, 2));
+  topGeo.setIndex(topIdx);
+  topGeo.computeVertexNormals();
+
+  const sideGeo = new THREE.BufferGeometry();
+  sideGeo.setAttribute('position', new THREE.Float32BufferAttribute(sidePos, 3));
+  sideGeo.setAttribute('uv', new THREE.Float32BufferAttribute(sideUv, 2));
+  sideGeo.setIndex(sideIdx);
+  sideGeo.computeVertexNormals();
+
+  return { topGeo, sideGeo };
 }
 
 export function buildLevel(
@@ -303,9 +447,9 @@ export function buildLevel(
     new THREE.MeshStandardMaterial({
       map: textures.getTrackTexture(definition.theme),
       bumpMap: textures.getTrackBumpTexture(definition.theme),
-      bumpScale: 0.04,
-      roughness: definition.theme === 'ice' ? 0.12 : definition.theme === 'waterpark' ? 0.24 : 0.52,
-      metalness: definition.theme === 'space' ? 0.38 : 0.08,
+      bumpScale: 0.035,
+      roughness: definition.theme === 'ice' ? 0.14 : definition.theme === 'waterpark' ? 0.24 : 0.56,
+      metalness: definition.theme === 'space' ? 0.36 : 0.06,
     })
   );
 
@@ -313,14 +457,22 @@ export function buildLevel(
     new THREE.MeshStandardMaterial({
       map: textures.getTrackSideTexture(definition.theme),
       roughness: 0.62,
-      metalness: 0.14,
+      metalness: 0.12,
+    })
+  );
+
+  const woodBridgeMat = built.trackMaterial(
+    new THREE.MeshStandardMaterial({
+      map: textures.woodBridgeTexture,
+      roughness: 0.7,
+      metalness: 0.05,
     })
   );
 
   const underRibMat = built.trackMaterial(
     new THREE.MeshStandardMaterial({
       color: definition.theme === 'grass' ? 0x451a03 : definition.theme === 'ice' ? 0x0369a1 : 0x0f172a,
-      roughness: 0.7,
+      roughness: 0.72,
     })
   );
 
@@ -401,7 +553,7 @@ export function buildLevel(
       map: textures.glowTexture,
       color: 0xfde047,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.52,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
@@ -425,7 +577,16 @@ export function buildLevel(
     trackSideMat,
     trackSideMat,
   ];
+  const bridgeMatSet = [
+    underRibMat,
+    underRibMat,
+    woodBridgeMat,
+    underRibMat,
+    underRibMat,
+    underRibMat,
+  ];
 
+  // Zero-Z-fighting deck builder: visual box uses exact length, physics box keeps tiny seam overlap
   const addDeckSlab = (
     cx: number,
     topY: number,
@@ -438,8 +599,10 @@ export function buildLevel(
     guardrails: SegmentData['guardrails'] = 'none',
     customMats?: THREE.Material[]
   ) => {
-    const overlapLen = length + 0.24;
-    const geo = built.trackGeometry(new THREE.BoxGeometry(width, thickness, overlapLen));
+    const visualLen = Math.max(0.2, length);
+    const physOverlapLen = length + 0.14;
+
+    const geo = built.trackGeometry(new THREE.BoxGeometry(width, thickness, visualLen));
     const mesh = new THREE.Mesh(geo, customMats ?? deckMatSet);
     mesh.receiveShadow = true;
     mesh.castShadow = true;
@@ -454,9 +617,8 @@ export function buildLevel(
     mesh.quaternion.copy(q);
     built.group.add(mesh);
 
-    // Sculpted underside structural trim beam for floating 3D chunkiness
     if (length >= 6) {
-      const keelGeo = built.trackGeometry(new THREE.BoxGeometry(width * 0.72, 0.45, overlapLen * 0.92));
+      const keelGeo = built.trackGeometry(new THREE.BoxGeometry(width * 0.72, 0.44, visualLen * 0.94));
       const keel = new THREE.Mesh(keelGeo, underRibMat);
       keel.position.copy(center).addScaledVector(up, -thickness * 0.5 - 0.22);
       keel.quaternion.copy(q);
@@ -471,7 +633,7 @@ export function buildLevel(
       center.z,
       width * 0.5,
       thickness * 0.5,
-      overlapLen * 0.5,
+      physOverlapLen * 0.5,
       { x: q.x, y: q.y, z: q.z, w: q.w },
       friction,
       0.08
@@ -480,10 +642,9 @@ export function buildLevel(
     if (guardrails !== 'none') {
       const railW = 0.44;
       const railH = 0.88;
-      // Sleek upper rounded rail + lower curb beam + decorative posts
-      const railBarGeo = built.trackGeometry(new THREE.BoxGeometry(railW, 0.28, overlapLen));
-      const curbGeo = built.trackGeometry(new THREE.BoxGeometry(railW + 0.08, 0.34, overlapLen));
-      const postGeo = built.trackGeometry(new THREE.CylinderGeometry(0.18, 0.22, railH + 0.22, 10));
+      const railBarGeo = built.trackGeometry(new THREE.BoxGeometry(railW, 0.26, visualLen));
+      const curbGeo = built.trackGeometry(new THREE.BoxGeometry(railW + 0.08, 0.3, visualLen));
+      const postGeo = built.trackGeometry(new THREE.CylinderGeometry(0.18, 0.22, railH + 0.18, 12));
       const sides: number[] = [];
       if (guardrails === 'both' || guardrails === 'left') sides.push(-1);
       if (guardrails === 'both' || guardrails === 'right') sides.push(1);
@@ -500,26 +661,24 @@ export function buildLevel(
         built.group.add(railMesh);
 
         const curbMesh = new THREE.Mesh(curbGeo, railPostMat);
-        curbMesh.position.copy(edgeBase).addScaledVector(up, 0.17);
+        curbMesh.position.copy(edgeBase).addScaledVector(up, 0.15);
         curbMesh.quaternion.copy(q);
         curbMesh.receiveShadow = true;
         built.group.add(curbMesh);
 
-        // Posts every ~4.5 units
         const postCount = Math.max(2, Math.floor(length / 4.5));
         for (let pi = 0; pi <= postCount; pi++) {
-          const offsetZ = -length * 0.45 + (length * 0.9 * pi) / postCount;
+          const offsetZ = -length * 0.46 + (length * 0.92 * pi) / postCount;
           const post = new THREE.Mesh(postGeo, railPostMat);
           post.position
             .copy(edgeBase)
             .addScaledVector(fwd, offsetZ)
-            .addScaledVector(up, railH * 0.5 + 0.08);
+            .addScaledVector(up, railH * 0.5 + 0.05);
           post.quaternion.copy(q);
           post.castShadow = true;
           built.group.add(post);
         }
 
-        // Solid invisible-feeling full height guardrail collider matching visual edge
         const colPos = edgeBase.clone().addScaledVector(up, railH * 0.5);
         physics.addStaticBox(
           colPos.x,
@@ -527,7 +686,7 @@ export function buildLevel(
           colPos.z,
           railW * 0.5,
           railH * 0.5,
-          overlapLen * 0.5,
+          physOverlapLen * 0.5,
           { x: q.x, y: q.y, z: q.z, w: q.w },
           0.28,
           0.25
@@ -537,18 +696,84 @@ export function buildLevel(
   };
 
   for (const seg of definition.segments) {
-    if (seg.kind === 'curve' && seg.samples.length >= 2) {
+    if ((seg.kind === 'curve' || seg.kind === 'wave_hills') && seg.samples.length >= 2) {
+      // Single continuous ribbon mesh = ZERO overlapping seams or z-fighting!
+      const yaws: number[] = [];
+      for (let i = 0; i < seg.samples.length; i++) {
+        const t = i / (seg.samples.length - 1);
+        yaws.push(seg.startYaw + (seg.endYaw - seg.startYaw) * t);
+      }
+      const { topGeo, sideGeo } = buildRibbonGeometry(seg.samples, yaws, seg.width, seg.thickness);
+      built.trackGeometry(topGeo);
+      built.trackGeometry(sideGeo);
+
+      const topMesh = new THREE.Mesh(topGeo, trackTopMat);
+      topMesh.receiveShadow = true;
+      topMesh.castShadow = true;
+      const sideMesh = new THREE.Mesh(sideGeo, trackSideMat);
+      sideMesh.receiveShadow = true;
+      built.group.add(topMesh, sideMesh);
+
+      // Physics sub-box colliders seamlessly aligned under the ribbon
+      const friction =
+        definition.difficulty === 'easy' && definition.theme === 'ice' ? 0.45 : theme.friction;
       for (let i = 0; i < seg.samples.length - 1; i++) {
         const a = seg.samples[i];
         const b = seg.samples[i + 1];
         const dx = b.x - a.x;
+        const dy = b.y - a.y;
         const dz = b.z - a.z;
-        const subLen = Math.hypot(dx, dz) + 0.6;
+        const horiz = Math.hypot(dx, dz);
+        const subLen = Math.hypot(horiz, dy) + 0.25;
         const subYaw = Math.atan2(-dx, -dz);
+        const pitch = Math.atan2(dy, Math.max(0.01, horiz));
+        const q = yawToQuat(subYaw, pitch);
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
         const midX = (a.x + b.x) * 0.5;
         const midY = (a.y + b.y) * 0.5;
         const midZ = (a.z + b.z) * 0.5;
-        addDeckSlab(midX, midY, midZ, seg.width, subLen, seg.thickness, subYaw, 0, seg.guardrails);
+        const center = new THREE.Vector3(midX, midY, midZ).addScaledVector(up, -seg.thickness * 0.5);
+        physics.addStaticBox(
+          center.x,
+          center.y,
+          center.z,
+          seg.width * 0.5,
+          seg.thickness * 0.5,
+          subLen * 0.5,
+          { x: q.x, y: q.y, z: q.z, w: q.w },
+          friction,
+          0.08
+        );
+
+        // Guardrail bars following the curve smoothly
+        if (seg.guardrails !== 'none') {
+          const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+          const railW = 0.42;
+          const railH = 0.85;
+          const rBarGeo = built.trackGeometry(new THREE.BoxGeometry(railW, 0.34, subLen * 0.96));
+          for (const s of seg.guardrails === 'both' ? [-1, 1] : seg.guardrails === 'left' ? [-1] : [1]) {
+            const rp = new THREE.Vector3(midX, midY, midZ)
+              .addScaledVector(right, s * (seg.width * 0.5 - railW * 0.45))
+              .addScaledVector(up, railH * 0.6);
+            const rMesh = new THREE.Mesh(rBarGeo, guardrailMat);
+            rMesh.position.copy(rp);
+            rMesh.quaternion.copy(q);
+            rMesh.castShadow = true;
+            built.group.add(rMesh);
+
+            physics.addStaticBox(
+              rp.x,
+              rp.y,
+              rp.z,
+              railW * 0.5,
+              railH * 0.5,
+              subLen * 0.5,
+              { x: q.x, y: q.y, z: q.z, w: q.w },
+              0.28,
+              0.25
+            );
+          }
+        }
       }
     } else if (seg.kind === 'gap' || seg.kind === 'moving_platform_h' || seg.kind === 'moving_platform_v') {
       const f = forwardDir(seg.startYaw);
@@ -576,11 +801,8 @@ export function buildLevel(
         const q = yawToQuat(mp.yaw, 0);
         mesh.quaternion.copy(q);
 
-        // Glowing rim stripe around moving platform
         const rimGeo = built.trackGeometry(new THREE.BoxGeometry(mp.width + 0.16, 0.18, mp.length + 0.16));
-        const rimMat = built.trackMaterial(
-          new THREE.MeshBasicMaterial({ color: 0xfde047 })
-        );
+        const rimMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
         const rim = new THREE.Mesh(rimGeo, rimMat);
         rim.position.y = mp.thickness * 0.36;
         mesh.add(rim);
@@ -596,11 +818,7 @@ export function buildLevel(
               z: mp.origin.z + r.z * offset,
             };
           }
-          return {
-            x: mp.origin.x,
-            y: mp.origin.y + offset,
-            z: mp.origin.z,
-          };
+          return { x: mp.origin.x, y: mp.origin.y + offset, z: mp.origin.z };
         };
 
         physics.addKinematicBox(
@@ -633,7 +851,7 @@ export function buildLevel(
         seg.mid.y,
         seg.mid.z,
         seg.width,
-        slopeLen + 0.18,
+        slopeLen,
         seg.thickness,
         seg.startYaw,
         pitch,
@@ -642,10 +860,11 @@ export function buildLevel(
     } else if (seg.kind === 'halfpipe') {
       addDeckSlab(seg.mid.x, seg.mid.y, seg.mid.z, seg.width, seg.length, seg.thickness, seg.startYaw, 0, 'none');
       const r = rightDir(seg.startYaw);
+      const f = forwardDir(seg.startYaw);
       const bankW = 3.2;
       const bankAngle = 0.58;
       for (const s of [-1, 1]) {
-        const bankGeo = built.trackGeometry(new THREE.BoxGeometry(bankW, 0.72, seg.length + 0.24));
+        const bankGeo = built.trackGeometry(new THREE.BoxGeometry(bankW, 0.72, seg.length));
         const bankMesh = new THREE.Mesh(bankGeo, guardrailMat);
         bankMesh.receiveShadow = true;
         bankMesh.castShadow = true;
@@ -664,21 +883,44 @@ export function buildLevel(
           bz,
           bankW * 0.5,
           0.36,
-          (seg.length + 0.24) * 0.5,
+          seg.length * 0.5,
           { x: bq.x, y: bq.y, z: bq.z, w: bq.w },
           theme.friction,
           0.1
         );
       }
+
+      // Festive glowing rainbow speed arches over the halfpipe!
+      const archGeo = built.trackGeometry(new THREE.TorusGeometry(seg.width * 0.56, 0.24, 12, 32, Math.PI));
+      const archColors = [0xf43f5e, 0xfacc15, 0x22d3ee];
+      for (let ai = 0; ai < 3; ai++) {
+        const d = seg.length * (0.2 + ai * 0.3);
+        const archMat = built.trackMaterial(
+          new THREE.MeshStandardMaterial({
+            color: archColors[ai % archColors.length],
+            emissive: archColors[ai % archColors.length],
+            emissiveIntensity: 0.45,
+            roughness: 0.25,
+          })
+        );
+        const arch = new THREE.Mesh(archGeo, archMat);
+        arch.position.set(seg.start.x + f.x * d, seg.start.y + 1.0, seg.start.z + f.z * d);
+        arch.rotation.y = seg.startYaw;
+        built.group.add(arch);
+      }
     } else if (seg.kind === 'split_path') {
+      // Main track
       addDeckSlab(seg.mid.x, seg.mid.y, seg.mid.z, seg.width, seg.length, seg.thickness, seg.startYaw, 0, definition.difficulty === 'easy' ? 'left' : 'none');
+
+      // Bonus side branch
       const bw = seg.branchWidth ?? 3.2;
       const r = rightDir(seg.startYaw);
-      const offset = seg.width * 0.5 + bw * 0.65 + 1.2;
+      const f = forwardDir(seg.startYaw);
+      const branchCenterOffset = seg.width * 0.5 + bw * 0.65 + 1.2;
       addDeckSlab(
-        seg.mid.x + r.x * offset,
+        seg.mid.x + r.x * branchCenterOffset,
         seg.mid.y,
-        seg.mid.z + r.z * offset,
+        seg.mid.z + r.z * branchCenterOffset,
         bw,
         seg.length,
         seg.thickness,
@@ -686,21 +928,41 @@ export function buildLevel(
         0,
         'none'
       );
-      const f = forwardDir(seg.startYaw);
-      const connGeoW = bw + 2.8;
-      for (const dist of [1.8, seg.length - 1.8]) {
+
+      // EXACT gap-filling wooden plank bridges — ZERO overlap = ZERO z-fighting!
+      const mainRightEdge = seg.width * 0.5;
+      const branchLeftEdge = branchCenterOffset - bw * 0.5;
+      const exactGap = Math.max(0.4, branchLeftEdge - mainRightEdge);
+      const gapCenterOffset = mainRightEdge + exactGap * 0.5;
+
+      for (const dist of [2.1, seg.length - 2.1]) {
         addDeckSlab(
-          seg.start.x + f.x * dist + r.x * (seg.width * 0.5 + 1.0),
+          seg.start.x + f.x * dist + r.x * gapCenterOffset,
           seg.start.y,
-          seg.start.z + f.z * dist + r.z * (seg.width * 0.5 + 1.0),
-          connGeoW,
+          seg.start.z + f.z * dist + r.z * gapCenterOffset,
+          exactGap,
           3.4,
           seg.thickness,
           seg.startYaw,
           0,
-          'none'
+          'none',
+          bridgeMatSet
         );
       }
+    } else if (seg.kind === 'bridge') {
+      // Warm wooden plank bridge with suspension side rails
+      addDeckSlab(
+        seg.mid.x,
+        seg.mid.y,
+        seg.mid.z,
+        seg.width,
+        seg.length,
+        seg.thickness,
+        seg.startYaw,
+        0,
+        seg.guardrails,
+        bridgeMatSet
+      );
     } else {
       addDeckSlab(
         seg.mid.x,
@@ -723,20 +985,20 @@ export function buildLevel(
     }
   }
 
-  // Build Checkpoints (pad + twin pillars + spinning glowing energy ring)
+  // Checkpoints (twin pillars + spinning energy ring)
   for (const cp of definition.checkpoints) {
     if (cp.index === 0) continue;
     const cpGroup = new THREE.Group();
     cpGroup.position.set(cp.position.x, cp.position.y - 1.2, cp.position.z);
     cpGroup.rotation.y = cp.yaw;
 
-    const padGeo = built.trackGeometry(new THREE.BoxGeometry(5.0, 0.16, 3.8));
+    const padGeo = built.trackGeometry(new THREE.BoxGeometry(5.0, 0.14, 3.8));
     const padMesh = new THREE.Mesh(padGeo, cpMat);
-    padMesh.position.y = 0.08;
+    padMesh.position.y = 0.07;
     padMesh.receiveShadow = true;
     cpGroup.add(padMesh);
 
-    const pillarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.34, 4.4, 12));
+    const pillarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.34, 4.4, 14));
     const pillarMat = built.trackMaterial(
       new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.25, clearcoat: 0.7 })
     );
@@ -748,7 +1010,7 @@ export function buildLevel(
     rp.castShadow = true;
     cpGroup.add(lp, rp);
 
-    const ringGeo = built.trackGeometry(new THREE.TorusGeometry(2.65, 0.22, 14, 36));
+    const ringGeo = built.trackGeometry(new THREE.TorusGeometry(2.65, 0.22, 16, 40));
     const ringMat = built.trackMaterial(
       new THREE.MeshStandardMaterial({
         color: 0x38bdf8,
@@ -787,7 +1049,7 @@ export function buildLevel(
     });
   }
 
-  // Grand Finish Portal with checkered towers, golden star trophy & glowing light beam
+  // Grand Finish Portal
   const fp = definition.finishPosition;
   const fGroup = new THREE.Group();
   fGroup.position.set(fp.x, fp.y, fp.z);
@@ -854,7 +1116,7 @@ export function buildLevel(
   fGroup.add(goalRing);
   built.group.add(fGroup);
 
-  // Build collectible stars with soft glowing halo sprites
+  // Collectible stars with soft glowing halo sprites
   for (let i = 0; i < definition.stars.length; i++) {
     const s = definition.stars[i];
     const sg = new THREE.Group();
@@ -862,7 +1124,7 @@ export function buildLevel(
     mesh.castShadow = true;
     sg.add(mesh);
     const halo = new THREE.Sprite(starGlowMat);
-    halo.scale.set(2.1, 2.1, 1);
+    halo.scale.set(2.05, 2.05, 1);
     sg.add(halo);
     sg.position.set(s.position.x, s.position.y, s.position.z);
     built.group.add(sg);
@@ -875,9 +1137,9 @@ export function buildLevel(
     });
   }
 
-  // Build glossy bubble powerups
+  // Glossy bubble powerups
   const powGeo = built.trackGeometry(new THREE.OctahedronGeometry(0.55, 0));
-  const powBubbleGeo = built.trackGeometry(new THREE.SphereGeometry(0.84, 20, 16));
+  const powBubbleGeo = built.trackGeometry(new THREE.SphereGeometry(0.84, 22, 18));
   const bubbleMat = built.trackMaterial(
     new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
@@ -890,8 +1152,7 @@ export function buildLevel(
   );
   for (let i = 0; i < definition.powerups.length; i++) {
     const pw = definition.powerups[i];
-    const color =
-      pw.type === 'magnet' ? 0xc084fc : pw.type === 'giant' ? 0xf97316 : 0x22d3ee;
+    const color = pw.type === 'magnet' ? 0xc084fc : pw.type === 'giant' ? 0xf97316 : 0x22d3ee;
     const mat = built.trackMaterial(
       new THREE.MeshPhysicalMaterial({
         color,
@@ -903,9 +1164,7 @@ export function buildLevel(
       })
     );
     const g = new THREE.Group();
-    const core = new THREE.Mesh(powGeo, mat);
-    const bubble = new THREE.Mesh(powBubbleGeo, bubbleMat);
-    g.add(core, bubble);
+    g.add(new THREE.Mesh(powGeo, mat), new THREE.Mesh(powBubbleGeo, bubbleMat));
     g.position.set(pw.position.x, pw.position.y, pw.position.z);
     built.group.add(g);
     built.powerups.push({
@@ -937,16 +1196,14 @@ function buildObstacle(
   const r = rightDir(obs.yaw);
 
   if (obs.kind === 'boost_pad') {
-    const geo = built.trackGeometry(new THREE.BoxGeometry(obs.width, 0.14, 4.4));
+    const geo = built.trackGeometry(new THREE.BoxGeometry(obs.width, 0.12, 4.4));
     const mesh = new THREE.Mesh(geo, boostMat);
-    mesh.position.set(obs.position.x, obs.position.y + 0.07, obs.position.z);
+    mesh.position.set(obs.position.x, obs.position.y + 0.06, obs.position.z);
     mesh.rotation.y = obs.yaw;
     built.group.add(mesh);
 
-    const railGeo = built.trackGeometry(new THREE.BoxGeometry(0.18, 0.26, 4.4));
-    const railMat = built.trackMaterial(
-      new THREE.MeshBasicMaterial({ color: 0x22d3ee })
-    );
+    const railGeo = built.trackGeometry(new THREE.BoxGeometry(0.18, 0.24, 4.4));
+    const railMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0x22d3ee }));
     for (const s of [-1, 1]) {
       const strip = new THREE.Mesh(railGeo, railMat);
       strip.position.set(s * (obs.width * 0.5 + 0.08), 0.1, 0);
@@ -964,7 +1221,7 @@ function buildObstacle(
       mesh,
     });
   } else if (obs.kind === 'jump_pad') {
-    const baseGeo = built.trackGeometry(new THREE.CylinderGeometry(obs.width * 0.52, obs.width * 0.58, 0.26, 28));
+    const baseGeo = built.trackGeometry(new THREE.CylinderGeometry(obs.width * 0.52, obs.width * 0.58, 0.24, 28));
     const ringGeo = built.trackGeometry(new THREE.TorusGeometry(obs.width * 0.44, 0.09, 10, 28));
     const ringMat = built.trackMaterial(
       new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 0.65 })
@@ -972,9 +1229,9 @@ function buildObstacle(
     const mesh = new THREE.Mesh(baseGeo, jumpPadMat);
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.14;
+    ring.position.y = 0.13;
     mesh.add(ring);
-    mesh.position.set(obs.position.x, obs.position.y + 0.13, obs.position.z);
+    mesh.position.set(obs.position.x, obs.position.y + 0.12, obs.position.z);
     built.group.add(mesh);
     built.pads.push({
       kind: 'jump_pad',
@@ -988,7 +1245,7 @@ function buildObstacle(
     });
   } else if (obs.kind === 'slalom_bumper') {
     const bGeo = built.trackGeometry(new THREE.CylinderGeometry(0.75, 0.88, 1.25, 24));
-    const capGeo = built.trackGeometry(new THREE.SphereGeometry(0.84, 20, 14));
+    const capGeo = built.trackGeometry(new THREE.SphereGeometry(0.84, 24, 16));
     const bMat = built.trackMaterial(
       new THREE.MeshPhysicalMaterial({
         color: 0xf43f5e,
@@ -1058,30 +1315,10 @@ function buildObstacle(
     const getState = (t: number) => {
       const ang = t * obs.speed + obs.phase;
       const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ang);
-      return {
-        x: obs.position.x,
-        y: obs.position.y,
-        z: obs.position.z,
-        qx: q.x,
-        qy: q.y,
-        qz: q.z,
-        qw: q.w,
-      };
+      return { x: obs.position.x, y: obs.position.y, z: obs.position.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w };
     };
 
-    physics.addKinematicBox(
-      obs.position.x,
-      obs.position.y,
-      obs.position.z,
-      beamLen * 0.5,
-      0.32,
-      0.32,
-      0.2,
-      0.4,
-      undefined,
-      getState
-    );
-
+    physics.addKinematicBox(obs.position.x, obs.position.y, obs.position.z, beamLen * 0.5, 0.32, 0.32, 0.2, 0.4, undefined, getState);
     built.kinematicVisuals.push({
       mesh,
       update: (t: number) => {
@@ -1109,26 +1346,10 @@ function buildObstacle(
 
     const getPos = (t: number) => {
       const offset = Math.sin(t * obs.speed + obs.phase) * obs.range;
-      return {
-        x: obs.position.x + r.x * offset,
-        y: obs.position.y,
-        z: obs.position.z + r.z * offset,
-      };
+      return { x: obs.position.x + r.x * offset, y: obs.position.y, z: obs.position.z + r.z * offset };
     };
 
-    physics.addKinematicBox(
-      obs.position.x,
-      obs.position.y,
-      obs.position.z,
-      obs.width * 0.5,
-      0.875,
-      0.65,
-      0.2,
-      0.45,
-      { x: q.x, y: q.y, z: q.z, w: q.w },
-      getPos
-    );
-
+    physics.addKinematicBox(obs.position.x, obs.position.y, obs.position.z, obs.width * 0.5, 0.875, 0.65, 0.2, 0.45, { x: q.x, y: q.y, z: q.z, w: q.w }, getPos);
     built.kinematicVisuals.push({
       mesh,
       update: (t: number) => {
@@ -1137,7 +1358,6 @@ function buildObstacle(
       },
     });
   } else if (obs.kind === 'bowling_pins') {
-    // Real sculpted white bowling pins with red & gold stripes!
     const rows = [
       { d: 0, offsets: [0] },
       { d: 1.05, offsets: [-0.58, 0.58] },
@@ -1154,15 +1374,130 @@ function buildObstacle(
         built.group.add(mesh);
 
         const entry = physics.addDynamicPin(px, py, pz, 0.65, 0.25);
-        built.pins.push({
-          entry,
-          mesh,
-          spawnPos: new THREE.Vector3(px, py, pz),
-          knocked: false,
-        });
+        built.pins.push({ entry, mesh, spawnPos: new THREE.Vector3(px, py, pz), knocked: false });
       }
     }
   }
+}
+
+/** Lush multi-puff storybook oak tree with tiny shiny red apples! */
+function createStorybookTree(
+  trunkGeo: THREE.BufferGeometry,
+  puffGeo: THREE.BufferGeometry,
+  trunkMat: THREE.Material,
+  leafMats: THREE.Material[],
+  appleGeo: THREE.BufferGeometry,
+  appleMat: THREE.Material
+): THREE.Group {
+  const g = new THREE.Group();
+  const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+  trunk.position.y = 2.0;
+  g.add(trunk);
+
+  const puffs: Array<[number, number, number, number, number]> = [
+    [0, 4.4, 0, 1.35, 0],
+    [1.15, 3.85, 0.55, 0.98, 1],
+    [-1.1, 3.9, 0.4, 1.02, 2],
+    [0.2, 4.0, -1.1, 0.96, 1],
+    [0, 5.45, 0.15, 0.88, 0],
+  ];
+  for (const [x, y, z, s, mIdx] of puffs) {
+    const p = new THREE.Mesh(puffGeo, leafMats[mIdx % leafMats.length]);
+    p.position.set(x, y, z);
+    p.scale.setScalar(s);
+    g.add(p);
+  }
+  const appleCoords: Array<[number, number, number]> = [
+    [1.4, 4.2, 1.15],
+    [-1.05, 4.3, 1.05],
+    [0.4, 5.2, 0.95],
+  ];
+  for (const [x, y, z] of appleCoords) {
+    const a = new THREE.Mesh(appleGeo, appleMat);
+    a.position.set(x, y, z);
+    g.add(a);
+  }
+  return g;
+}
+
+/** Smooth 3-tier layered evergreen pine tree */
+function createLayeredPine(
+  trunkGeo: THREE.BufferGeometry,
+  tierGeo: THREE.BufferGeometry,
+  trunkMat: THREE.Material,
+  pineMat: THREE.Material
+): THREE.Group {
+  const g = new THREE.Group();
+  const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+  trunk.position.y = 1.6;
+  g.add(trunk);
+  const tiers = [
+    { y: 2.8, s: 1.3 },
+    { y: 4.5, s: 1.0 },
+    { y: 6.0, s: 0.7 },
+  ];
+  for (const t of tiers) {
+    const cone = new THREE.Mesh(tierGeo, pineMat);
+    cone.position.y = t.y;
+    cone.scale.set(t.s, t.s * 0.95, t.s);
+    g.add(cone);
+  }
+  return g;
+}
+
+/** Charming whitewashed windmill with spinning wooden sails! */
+function createWindmill(built: BuiltLevel): THREE.Group {
+  const g = new THREE.Group();
+  const towerGeo = built.trackGeometry(new THREE.CylinderGeometry(1.15, 1.85, 5.4, 20));
+  const towerMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xfef9c3, roughness: 0.65 }));
+  const tower = new THREE.Mesh(towerGeo, towerMat);
+  tower.position.y = 2.7;
+  g.add(tower);
+
+  const roofGeo = built.trackGeometry(new THREE.ConeGeometry(1.65, 2.0, 20));
+  const roofMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45 }));
+  const roof = new THREE.Mesh(roofGeo, roofMat);
+  roof.position.y = 6.3;
+  g.add(roof);
+
+  const sails = new THREE.Group();
+  sails.position.set(0, 4.9, 1.45);
+  const bladeGeo = built.trackGeometry(new THREE.BoxGeometry(0.45, 3.6, 0.08));
+  const bladeMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.6 }));
+  const hubGeo = built.trackGeometry(new THREE.SphereGeometry(0.32, 12, 10));
+  sails.add(new THREE.Mesh(hubGeo, roofMat));
+  for (let i = 0; i < 4; i++) {
+    const arm = new THREE.Mesh(bladeGeo, bladeMat);
+    const a = (i * Math.PI) / 2;
+    arm.position.set(Math.cos(a) * 1.8, Math.sin(a) * 1.8, 0);
+    arm.rotation.z = a + Math.PI / 2;
+    sails.add(arm);
+  }
+  g.add(sails);
+  built.animatedProps.push({ obj: sails, baseY: 4.9, phase: 0, speed: 0, bobAmp: 0, spinZ: 0.95 });
+  return g;
+}
+
+/** Colorful storybook castle turret with red roof & flag */
+function createTurret(built: BuiltLevel): THREE.Group {
+  const g = new THREE.Group();
+  const baseGeo = built.trackGeometry(new THREE.CylinderGeometry(1.5, 1.75, 5.2, 20));
+  const baseMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6 }));
+  const base = new THREE.Mesh(baseGeo, baseMat);
+  base.position.y = 2.6;
+  const roofGeo = built.trackGeometry(new THREE.ConeGeometry(2.0, 2.8, 20));
+  const roofMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.4 }));
+  const roof = new THREE.Mesh(roofGeo, roofMat);
+  roof.position.y = 6.5;
+  const poleGeo = built.trackGeometry(new THREE.CylinderGeometry(0.06, 0.06, 1.8, 8));
+  const pole = new THREE.Mesh(poleGeo, baseMat);
+  pole.position.y = 8.4;
+  const flagGeo = built.trackGeometry(new THREE.BoxGeometry(1.1, 0.65, 0.08));
+  const flagMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+  const flag = new THREE.Mesh(flagGeo, flagMat);
+  flag.position.set(0.55, 8.95, 0);
+  g.add(base, roof, pole, flag);
+  return g;
 }
 
 function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void {
@@ -1172,59 +1507,193 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void 
   const centerX = midSeg.mid.x;
   const centerZ = midSeg.mid.z;
 
-  if (theme.hasLavaLake) {
-    const lavaGeo = built.trackGeometry(new THREE.PlaneGeometry(360, 360));
-    lavaGeo.rotateX(-Math.PI / 2);
-    const lavaMat = built.trackMaterial(
-      new THREE.MeshBasicMaterial({ map: textures.lavaLakeTexture })
+  // === 1. LIVING 360° HORIZON BACKGROUND ===
+  if (built.definition.theme === 'grass' || built.definition.theme === 'waterpark' || built.definition.theme === 'ice') {
+    const mtnGeo = built.trackGeometry(new THREE.ConeGeometry(34, 62, 16));
+    const capGeo = built.trackGeometry(new THREE.ConeGeometry(12, 22, 16));
+    const mtnMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color:
+          built.definition.theme === 'ice'
+            ? 0x60a5fa
+            : built.definition.theme === 'waterpark'
+              ? 0x0d9488
+              : 0x3b8274,
+        roughness: 0.9,
+      })
     );
+    const capMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 })
+    );
+    const ringCount = 18;
+    for (let i = 0; i < ringCount; i++) {
+      const a = (i / ringCount) * Math.PI * 2;
+      const dist = 165 + (i % 3) * 18;
+      const hScale = 0.72 + ((i * 7) % 5) * 0.16;
+      const mg = new THREE.Group();
+      const body = new THREE.Mesh(mtnGeo, mtnMat);
+      mg.add(body);
+      if (built.definition.theme === 'ice' || i % 2 === 0) {
+        const cap = new THREE.Mesh(capGeo, capMat);
+        cap.position.y = 20.5;
+        mg.add(cap);
+      }
+      mg.position.set(centerX + Math.cos(a) * dist, -28 + hScale * 14, centerZ + Math.sin(a) * dist);
+      mg.scale.set(1.1 + (i % 2) * 0.35, hScale, 1.1);
+      built.group.add(mg);
+    }
+  }
+
+  // Giant arching Rainbow across Grass & Waterpark horizon!
+  if (built.definition.theme === 'grass' || built.definition.theme === 'waterpark') {
+    const innerR = 58;
+    const outerR = 72;
+    const rbGeo = built.trackGeometry(new THREE.RingGeometry(innerR, outerR, 56, 1, 0, Math.PI));
+    // Remap RingGeometry UVs radially so rainbow bands curve cleanly around the arc
+    const rbPos = rbGeo.attributes.position;
+    const rbUv = rbGeo.attributes.uv;
+    for (let vi = 0; vi < rbPos.count; vi++) {
+      const rx = rbPos.getX(vi);
+      const ry = rbPos.getY(vi);
+      const rad = Math.hypot(rx, ry);
+      const ang = Math.atan2(ry, rx);
+      rbUv.setXY(vi, ang / Math.PI, (rad - innerR) / (outerR - innerR));
+    }
+    rbUv.needsUpdate = true;
+    const rbMat = built.trackMaterial(
+      new THREE.MeshBasicMaterial({
+        map: textures.rainbowTexture,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+      })
+    );
+    const rainbow = new THREE.Mesh(rbGeo, rbMat);
+    rainbow.position.set(centerX + 8, -12, centerZ - 125);
+    built.group.add(rainbow);
+
+    // Glowing Sun disc high in the sky
+    const sunGeo = built.trackGeometry(new THREE.SphereGeometry(12, 24, 18));
+    const sunMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+    const sun = new THREE.Mesh(sunGeo, sunMat);
+    sun.position.set(centerX - 65, 58, centerZ - 145);
+    built.group.add(sun);
+    const haloMat = built.trackMaterial(
+      new THREE.SpriteMaterial({
+        map: textures.glowTexture,
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    const halo = new THREE.Sprite(haloMat);
+    halo.scale.set(58, 58, 1);
+    halo.position.copy(sun.position);
+    built.group.add(halo);
+
+    // Soaring stylized V-wing birds circling overhead!
+    const wingGeo = built.trackGeometry(new THREE.BoxGeometry(1.1, 0.08, 0.35));
+    const birdMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    for (let i = 0; i < 6; i++) {
+      const bg = new THREE.Group();
+      const lw = new THREE.Mesh(wingGeo, birdMat);
+      lw.position.x = -0.5;
+      const rw = new THREE.Mesh(wingGeo, birdMat);
+      rw.position.x = 0.5;
+      bg.add(lw, rw);
+      built.group.add(bg);
+      built.birds.push({
+        group: bg,
+        centerX: centerX + (i % 2 === 0 ? -10 : 12),
+        centerZ: centerZ - 20 + i * 8,
+        radius: 18 + (i % 3) * 10,
+        baseY: 16 + (i % 3) * 4,
+        speed: 0.35 + (i % 3) * 0.08,
+        phase: i * 1.1,
+        leftWing: lw,
+        rightWing: rw,
+      });
+    }
+  }
+
+  // Soft sunlit cloud-sea below Grass worlds
+  if (built.definition.theme === 'grass') {
+    const seaGeo = built.trackGeometry(new THREE.PlaneGeometry(460, 460));
+    seaGeo.rotateX(-Math.PI / 2);
+    const seaMat = built.trackMaterial(
+      new THREE.MeshBasicMaterial({ color: 0xdbeafe, transparent: true, opacity: 0.72 })
+    );
+    const sea = new THREE.Mesh(seaGeo, seaMat);
+    sea.position.set(centerX, -32, centerZ);
+    built.group.add(sea);
+  }
+
+  // Shimmering animated Aurora Borealis ribbons in Ice world!
+  if (built.definition.theme === 'ice') {
+    const auroraGeo = built.trackGeometry(new THREE.CylinderGeometry(120, 120, 38, 40, 1, true, Math.PI * 0.65, Math.PI * 0.7));
+    const auroraMat = built.trackMaterial(
+      new THREE.MeshBasicMaterial({
+        map: textures.auroraTexture,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    const aurora = new THREE.Mesh(auroraGeo, auroraMat);
+    aurora.position.set(centerX, 38, centerZ);
+    built.group.add(aurora);
+  }
+
+  if (theme.hasLavaLake) {
+    const lavaGeo = built.trackGeometry(new THREE.PlaneGeometry(380, 380));
+    lavaGeo.rotateX(-Math.PI / 2);
+    const lavaMat = built.trackMaterial(new THREE.MeshBasicMaterial({ map: textures.lavaLakeTexture }));
     const lava = new THREE.Mesh(lavaGeo, lavaMat);
     lava.position.set(centerX, -22, centerZ);
     built.group.add(lava);
 
-    // Dramatic dark volcanic rock spires with glowing craters
-    const spireGeo = built.trackGeometry(new THREE.ConeGeometry(8, 32, 7));
-    const spireMat = built.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.9 })
-    );
-    const craterMat = built.trackMaterial(
-      new THREE.MeshBasicMaterial({ color: 0xf97316 })
-    );
-    const craterGeo = built.trackGeometry(new THREE.SphereGeometry(2.5, 10, 8));
-    for (let i = 0; i < 8; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
+    const spireGeo = built.trackGeometry(new THREE.ConeGeometry(16, 48, 14));
+    const spireMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.9 }));
+    const craterMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+    const craterGeo = built.trackGeometry(new THREE.SphereGeometry(4.2, 12, 10));
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
       const g = new THREE.Group();
       const cone = new THREE.Mesh(spireGeo, spireMat);
       const glow = new THREE.Mesh(craterGeo, craterMat);
-      glow.position.y = 14;
+      glow.position.y = 22;
       g.add(cone, glow);
-      g.position.set(centerX + side * (36 + (i % 3) * 14), -8, 10 - i * 26);
-      g.scale.setScalar(0.8 + (i % 3) * 0.35);
+      g.position.set(centerX + Math.cos(a) * 125, -4, centerZ + Math.sin(a) * 125);
+      g.scale.setScalar(0.85 + (i % 3) * 0.35);
       built.group.add(g);
     }
   }
 
   if (theme.hasWater) {
-    const waterGeo = built.trackGeometry(new THREE.PlaneGeometry(380, 380));
+    const waterGeo = built.trackGeometry(new THREE.PlaneGeometry(420, 420));
     waterGeo.rotateX(-Math.PI / 2);
     const waterMat = built.trackMaterial(
       new THREE.MeshPhysicalMaterial({
         color: 0x06b6d4,
-        roughness: 0.1,
+        roughness: 0.08,
         metalness: 0.15,
         clearcoat: 1,
         transparent: true,
-        opacity: 0.86,
+        opacity: 0.88,
       })
     );
     const water = new THREE.Mesh(waterGeo, waterMat);
     water.position.set(centerX, -18, centerZ);
     built.group.add(water);
 
-    // Giant colorful floating beach balls!
-    const bbGeo = built.trackGeometry(new THREE.SphereGeometry(3.8, 20, 16));
+    const bbGeo = built.trackGeometry(new THREE.SphereGeometry(3.8, 22, 18));
     const bbMat = built.trackMaterial(
-      new THREE.MeshPhysicalMaterial({ map: textures.beachBallTexture, roughness: 0.2, clearcoat: 0.9 })
+      new THREE.MeshPhysicalMaterial({ map: textures.beachBallTexture, roughness: 0.18, clearcoat: 0.9 })
     );
     for (let i = 0; i < 6; i++) {
       const ball = new THREE.Mesh(bbGeo, bbMat);
@@ -1232,12 +1701,12 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void 
       const by = -14 + (i % 2) * 0.8;
       ball.position.set(centerX + side * (22 + (i % 3) * 12), by, 4 - i * 28);
       built.group.add(ball);
-      built.animatedProps.push({ obj: ball, baseY: by, phase: i * 1.4, speed: 1.4, spin: 0.35 });
+      built.animatedProps.push({ obj: ball, baseY: by, phase: i * 1.4, speed: 1.4, spinY: 0.35 });
     }
   }
 
   if (theme.hasStars) {
-    const starCount = 700;
+    const starCount = 850;
     const positions = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
       const a = Math.random() * Math.PI * 2;
@@ -1248,102 +1717,100 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void 
     }
     const ptsGeo = built.trackGeometry(new THREE.BufferGeometry());
     ptsGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const pMat = built.trackMaterial(
-      new THREE.PointsMaterial({ color: 0xffffff, size: 1.4 })
-    );
+    const pMat = built.trackMaterial(new THREE.PointsMaterial({ color: 0xffffff, size: 1.5 }));
     built.group.add(new THREE.Points(ptsGeo, pMat));
 
-    // Glowing ringed Saturn-style planets
     const planetColors = [0xf472b6, 0x38bdf8, 0xfacc15, 0xa855f7];
-    const ringGeo = built.trackGeometry(new THREE.RingGeometry(1.35, 1.95, 32));
-    for (let i = 0; i < 4; i++) {
+    const ringGeo = built.trackGeometry(new THREE.RingGeometry(1.35, 1.95, 36));
+    for (let i = 0; i < 5; i++) {
       const g = new THREE.Group();
-      const radius = 5.5 + i * 2.2;
-      const pGeo = built.trackGeometry(new THREE.SphereGeometry(radius, 24, 18));
+      const radius = 5.5 + (i % 3) * 2.5;
+      const pGeo = built.trackGeometry(new THREE.SphereGeometry(radius, 28, 22));
       const mat = built.trackMaterial(
-        new THREE.MeshStandardMaterial({ color: planetColors[i], roughness: 0.55 })
+        new THREE.MeshStandardMaterial({ color: planetColors[i % planetColors.length], roughness: 0.5 })
       );
       g.add(new THREE.Mesh(pGeo, mat));
       if (i % 2 === 0) {
         const ringMat = built.trackMaterial(
-          new THREE.MeshBasicMaterial({ color: 0xfef08a, side: THREE.DoubleSide, transparent: true, opacity: 0.55 })
+          new THREE.MeshBasicMaterial({ color: 0xfef08a, side: THREE.DoubleSide, transparent: true, opacity: 0.58 })
         );
         const r = new THREE.Mesh(ringGeo, ringMat);
         r.scale.setScalar(radius);
         r.rotation.x = Math.PI / 2.3;
         g.add(r);
       }
-      const py = 14 + i * 6;
-      g.position.set(centerX + (i % 2 === 0 ? -48 - i * 9 : 50 + i * 8), py, centerZ - 42 + i * 32);
+      const py = 12 + i * 5;
+      g.position.set(centerX + (i % 2 === 0 ? -48 - i * 9 : 50 + i * 8), py, centerZ - 48 + i * 30);
       built.group.add(g);
-      built.animatedProps.push({ obj: g, baseY: py, phase: i, speed: 0.6, spin: 0.1 });
+      built.animatedProps.push({ obj: g, baseY: py, phase: i, speed: 0.6, spinY: 0.12 });
     }
   }
 
+  // === 2. FLUFFY MULTI-PUFF CLOUDS (smooth spheres) ===
   if (theme.hasClouds) {
-    // Fluffy multi-puff stylized clouds drifting peacefully in the sky
-    const cloudMat = built.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 })
-    );
-    const puffGeo = built.trackGeometry(new THREE.SphereGeometry(2.8, 12, 10));
+    const cloudMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 }));
+    const puffGeo = built.trackGeometry(new THREE.SphereGeometry(2.8, 16, 12));
     for (let i = 0; i < 14; i++) {
       const cg = new THREE.Group();
-      const p1 = new THREE.Mesh(puffGeo, cloudMat);
-      const p2 = new THREE.Mesh(puffGeo, cloudMat);
-      p2.position.set(2.8, -0.3, 0.3);
-      p2.scale.setScalar(0.8);
-      const p3 = new THREE.Mesh(puffGeo, cloudMat);
-      p3.position.set(-2.6, -0.4, -0.2);
-      p3.scale.setScalar(0.75);
-      cg.add(p1, p2, p3);
+      const offsets: Array<[number, number, number, number]> = [
+        [0, 0, 0, 1.0],
+        [2.6, -0.35, 0.3, 0.82],
+        [-2.5, -0.4, -0.2, 0.78],
+        [1.1, 0.9, -0.3, 0.72],
+        [-1.0, 0.75, 0.25, 0.68],
+      ];
+      for (const [x, y, z, s] of offsets) {
+        const m = new THREE.Mesh(puffGeo, cloudMat);
+        m.position.set(x, y, z);
+        m.scale.setScalar(s);
+        cg.add(m);
+      }
       const side = i % 2 === 0 ? -1 : 1;
       const cy = 14 + ((i * 7) % 16);
-      cg.position.set(centerX + side * (24 + ((i * 19) % 44)), cy, 18 - i * 16);
-      cg.scale.set(1.1 + (i % 2) * 0.35, 0.72, 0.9);
+      cg.position.set(centerX + side * (26 + ((i * 19) % 44)), cy, 18 - i * 16);
+      cg.scale.set(1.15 + (i % 2) * 0.35, 0.74, 0.92);
       built.group.add(cg);
-      built.animatedProps.push({ obj: cg, baseY: cy, phase: i * 0.9, speed: 0.5 });
+      built.animatedProps.push({ obj: cg, baseY: cy, phase: i * 0.9, speed: 0.45, bobAmp: 0.7 });
     }
   }
 
-  // Cheerful floating hot-air balloons in Grass & Waterpark!
+  // === 3. SCULPTED STRIPED TEARDROP HOT-AIR BALLOONS ===
   if (built.definition.theme === 'grass' || built.definition.theme === 'waterpark') {
-    const bColors = [0xf43f5e, 0xfacc15, 0x3b82f6, 0xa855f7, 0xf97316];
-    const balloonGeo = built.trackGeometry(new THREE.SphereGeometry(3.2, 16, 14));
-    const basketGeo = built.trackGeometry(new THREE.BoxGeometry(1.1, 1.0, 1.1));
-    const basketMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x92400e }));
+    const balloonGeo = built.trackGeometry(createBalloonGeometry());
+    const balloonMat = built.trackMaterial(
+      new THREE.MeshPhysicalMaterial({ map: textures.balloonTexture, roughness: 0.32, clearcoat: 0.55 })
+    );
+    const basketGeo = built.trackGeometry(new THREE.BoxGeometry(1.15, 1.0, 1.15));
+    const basketMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.8 }));
     for (let i = 0; i < 5; i++) {
       const bg = new THREE.Group();
-      const mat = built.trackMaterial(
-        new THREE.MeshPhysicalMaterial({ color: bColors[i % bColors.length], roughness: 0.35, clearcoat: 0.6 })
-      );
-      const env = new THREE.Mesh(balloonGeo, mat);
-      env.scale.set(1, 1.25, 1);
+      bg.add(new THREE.Mesh(balloonGeo, balloonMat));
       const basket = new THREE.Mesh(basketGeo, basketMat);
-      basket.position.y = -4.6;
-      bg.add(env, basket);
+      basket.position.y = -4.9;
+      bg.add(basket);
       const side = i % 2 === 0 ? -1 : 1;
-      const by = 12 + (i % 3) * 5;
-      bg.position.set(centerX + side * (34 + (i % 3) * 12), by, -18 - i * 28);
+      const by = 14 + (i % 3) * 5;
+      bg.position.set(centerX + side * (36 + (i % 3) * 14), by, -16 - i * 28);
+      bg.scale.setScalar(0.88 + (i % 2) * 0.28);
       built.group.add(bg);
-      built.animatedProps.push({ obj: bg, baseY: by, phase: i * 1.3, speed: 0.75 });
+      built.animatedProps.push({ obj: bg, baseY: by, phase: i * 1.3, speed: 0.7, bobAmp: 1.4, spinY: 0.08 });
     }
   }
 
-  // Stylized floating islands with layered conical pine / rounded toy trees
+  // === 4. SMOOTH FLOATING ISLANDS WITH VARIED TREES, WINDMILLS & TURRETS ===
   if (
     built.definition.theme === 'grass' ||
     built.definition.theme === 'ice' ||
     built.definition.theme === 'waterpark'
   ) {
-    const islandTopGeo = built.trackGeometry(new THREE.CylinderGeometry(4.8, 4.2, 1.2, 8));
-    const islandBotGeo = built.trackGeometry(new THREE.ConeGeometry(4.2, 5.2, 8));
-    const trunkGeo = built.trackGeometry(new THREE.CylinderGeometry(0.42, 0.62, 4.2, 8));
-    const foliageGeo = built.trackGeometry(
-      built.definition.theme === 'ice'
-        ? new THREE.ConeGeometry(2.6, 5.6, 8)
-        : new THREE.DodecahedronGeometry(2.4, 0)
-    );
-    const islandTopMat = built.trackMaterial(
+    const capGeo = built.trackGeometry(createIslandCapGeometry());
+    const botGeo = built.trackGeometry(createIslandUndersideGeometry());
+    const trunkGeo = built.trackGeometry(new THREE.CylinderGeometry(0.32, 0.58, 4.0, 16));
+    const puffGeo = built.trackGeometry(new THREE.SphereGeometry(1.65, 16, 12));
+    const pineTierGeo = built.trackGeometry(new THREE.ConeGeometry(2.2, 3.2, 16));
+    const appleGeo = built.trackGeometry(new THREE.SphereGeometry(0.24, 10, 8));
+
+    const capMat = built.trackMaterial(
       new THREE.MeshStandardMaterial({
         color:
           built.definition.theme === 'ice'
@@ -1351,58 +1818,75 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void 
             : built.definition.theme === 'waterpark'
               ? 0xfde68a
               : 0x22c55e,
-        roughness: 0.7,
+        roughness: 0.65,
       })
     );
-    const islandBotMat = built.trackMaterial(
+    const botMat = built.trackMaterial(
       new THREE.MeshStandardMaterial({
         color:
           built.definition.theme === 'ice'
             ? 0x38bdf8
             : built.definition.theme === 'waterpark'
-              ? 0xf59e0b
+              ? 0xd97706
               : 0x92400e,
         roughness: 0.85,
       })
     );
     const trunkMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: built.definition.theme === 'ice' ? 0x64748b : 0x78350f, roughness: 0.75 })
+    );
+    const leafMats = [
+      built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.62 })),
+      built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.6 })),
+      built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.65 })),
+    ];
+    const pineMat = built.trackMaterial(
       new THREE.MeshStandardMaterial({
-        color: built.definition.theme === 'ice' ? 0x64748b : 0x78350f,
+        color: built.definition.theme === 'ice' ? 0xe0f2fe : 0x15803d,
+        roughness: 0.58,
       })
     );
-    const foliageMat = built.trackMaterial(
-      new THREE.MeshStandardMaterial({
-        color:
-          built.definition.theme === 'ice'
-            ? 0xe0f2fe
-            : built.definition.theme === 'waterpark'
-              ? 0x10b981
-              : 0x16a34a,
-        roughness: 0.6,
-      })
+    const appleMat = built.trackMaterial(
+      new THREE.MeshPhysicalMaterial({ color: 0xef4444, roughness: 0.2, clearcoat: 0.9 })
     );
 
     for (let i = 1; i < segs.length - 1; i += 2) {
       const s = segs[i];
       const side = i % 4 === 1 ? -1 : 1;
       const r = rightDir(s.startYaw);
-      const dist = s.width * 0.5 + 11 + (i % 3) * 5;
+      const dist = s.width * 0.5 + 13 + (i % 3) * 5;
       const px = s.mid.x + r.x * side * dist;
       const pz = s.mid.z + r.z * side * dist;
       const py = s.mid.y - 4.5;
 
       const island = new THREE.Group();
-      const top = new THREE.Mesh(islandTopGeo, islandTopMat);
-      const bot = new THREE.Mesh(islandBotGeo, islandBotMat);
-      bot.rotation.x = Math.PI;
-      bot.position.y = -3.2;
-      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-      trunk.position.y = 2.6;
-      const leaf = new THREE.Mesh(foliageGeo, foliageMat);
-      leaf.position.y = built.definition.theme === 'ice' ? 6.0 : 5.4;
-      island.add(top, bot, trunk, leaf);
+      island.add(new THREE.Mesh(capGeo, capMat), new THREE.Mesh(botGeo, botMat));
+
+      const variant = Math.floor(i / 2) % 4;
+      if (built.definition.theme === 'grass' && variant === 1) {
+        const wm = createWindmill(built);
+        wm.position.y = 0.6;
+        island.add(wm);
+      } else if (built.definition.theme === 'grass' && variant === 3) {
+        const turret = createTurret(built);
+        turret.position.y = 0.6;
+        island.add(turret);
+      } else if (built.definition.theme === 'ice' || variant === 2) {
+        const pine = createLayeredPine(trunkGeo, pineTierGeo, trunkMat, pineMat);
+        pine.position.set(0.6, 0.5, 0);
+        const pine2 = createLayeredPine(trunkGeo, pineTierGeo, trunkMat, pineMat);
+        pine2.position.set(-1.5, 0.4, 0.9);
+        pine2.scale.setScalar(0.68);
+        island.add(pine, pine2);
+      } else {
+        const oak = createStorybookTree(trunkGeo, puffGeo, trunkMat, leafMats, appleGeo, appleMat);
+        oak.position.y = 0.5;
+        island.add(oak);
+      }
+
       island.position.set(px, py, pz);
       built.group.add(island);
+      built.animatedProps.push({ obj: island, baseY: py, phase: i * 0.85, speed: 0.55, bobAmp: 0.45 });
     }
   }
 }

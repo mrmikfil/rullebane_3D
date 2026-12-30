@@ -42,6 +42,10 @@ export class TextureGenerator {
   public readonly lavaLakeTexture: THREE.CanvasTexture;
   public readonly bowlingPinTexture: THREE.CanvasTexture;
   public readonly beachBallTexture: THREE.CanvasTexture;
+  public readonly woodBridgeTexture: THREE.CanvasTexture;
+  public readonly balloonTexture: THREE.CanvasTexture;
+  public readonly auroraTexture: THREE.CanvasTexture;
+  public readonly rainbowTexture: THREE.CanvasTexture;
 
   constructor() {
     this.shadowTexture = this.createShadowTexture();
@@ -53,6 +57,10 @@ export class TextureGenerator {
     this.lavaLakeTexture = this.createLavaLakeTexture();
     this.bowlingPinTexture = this.createBowlingPinTexture();
     this.beachBallTexture = this.createBeachBallTexture();
+    this.woodBridgeTexture = this.createWoodBridgeTexture();
+    this.balloonTexture = this.createBalloonTexture();
+    this.auroraTexture = this.createAuroraTexture();
+    this.rainbowTexture = this.createRainbowTexture();
   }
 
   /** Creates a bright glossy procedural studio/sky environment map for PBR clearcoat reflections. */
@@ -966,6 +974,98 @@ export class TextureGenerator {
     return finalizeTexture(canvas, 12, 12, true);
   }
 
+  private createWoodBridgeTexture(): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(256, 256);
+    ctx.fillStyle = '#b45309';
+    ctx.fillRect(0, 0, 256, 256);
+    const plankCount = 8;
+    const ph = 256 / plankCount;
+    for (let i = 0; i < plankCount; i++) {
+      const y = i * ph;
+      const shade = i % 3 === 0 ? '#d97706' : i % 3 === 1 ? '#c2691b' : '#b45309';
+      ctx.fillStyle = shade;
+      ctx.fillRect(0, y + 2, 256, ph - 4);
+      // Soft wood grain streaks
+      ctx.fillStyle = 'rgba(255,235,180,0.16)';
+      ctx.fillRect(0, y + 7, 256, 3);
+      ctx.fillStyle = 'rgba(69,26,3,0.18)';
+      ctx.fillRect(0, y + 18, 256, 2);
+      // Dark seam groove
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(0, y, 256, 3);
+      // Little iron nail rivets
+      ctx.fillStyle = '#1c1917';
+      ctx.beginPath();
+      ctx.arc(16, y + ph * 0.5, 3, 0, Math.PI * 2);
+      ctx.arc(240, y + ph * 0.5, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Outer trim rails
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(0, 0, 10, 256);
+    ctx.fillRect(246, 0, 10, 256);
+    return finalizeTexture(canvas, 1, 1, true);
+  }
+
+  private createBalloonTexture(): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(512, 256);
+    const colors = ['#f43f5e', '#facc15', '#3b82f6', '#ffffff', '#22c55e', '#f97316', '#a855f7', '#ffffff'];
+    const sw = 512 / colors.length;
+    colors.forEach((c, i) => {
+      ctx.fillStyle = c;
+      ctx.fillRect(i * sw, 0, sw + 1, 256);
+    });
+    // Crisp decorative gold equator band
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(0, 108, 512, 18);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 104, 512, 4);
+    ctx.fillRect(0, 126, 512, 4);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createAuroraTexture(): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(512, 128);
+    ctx.clearRect(0, 0, 512, 128);
+    for (let x = 0; x < 512; x += 2) {
+      const wave = 0.5 + 0.5 * Math.sin((x / 512) * Math.PI * 6);
+      const alpha = 0.16 + wave * 0.42;
+      const g = ctx.createLinearGradient(x, 0, x, 128);
+      g.addColorStop(0, 'rgba(167,139,250,0)');
+      g.addColorStop(0.32, `rgba(167,139,250,${alpha * 0.8})`);
+      g.addColorStop(0.65, `rgba(34,211,238,${alpha})`);
+      g.addColorStop(0.88, `rgba(74,222,128,${alpha * 0.9})`);
+      g.addColorStop(1, 'rgba(74,222,128,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x, 0, 2, 128);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    return tex;
+  }
+
+  private createRainbowTexture(): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(64, 256);
+    const g = ctx.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0.0, 'rgba(239,68,68,0)');
+    g.addColorStop(0.12, 'rgba(239,68,68,0.68)');
+    g.addColorStop(0.26, 'rgba(249,115,22,0.68)');
+    g.addColorStop(0.4, 'rgba(250,204,21,0.72)');
+    g.addColorStop(0.54, 'rgba(34,197,94,0.68)');
+    g.addColorStop(0.68, 'rgba(59,130,246,0.68)');
+    g.addColorStop(0.82, 'rgba(168,85,247,0.68)');
+    g.addColorStop(1.0, 'rgba(168,85,247,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 256);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
   public dispose(): void {
     this.envRT?.dispose();
     this.envRT = null;
@@ -987,5 +1087,9 @@ export class TextureGenerator {
     this.lavaLakeTexture.dispose();
     this.bowlingPinTexture.dispose();
     this.beachBallTexture.dispose();
+    this.woodBridgeTexture.dispose();
+    this.balloonTexture.dispose();
+    this.auroraTexture.dispose();
+    this.rainbowTexture.dispose();
   }
 }
