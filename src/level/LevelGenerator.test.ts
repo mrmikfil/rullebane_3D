@@ -66,6 +66,11 @@ describe('LevelGenerator', () => {
               expect(seg.sampleRolls![seg.sampleRolls!.length - 1]).toBe(0);
               expect(Math.max(...seg.sampleRolls!.map(Math.abs))).toBeGreaterThan(0.1);
             }
+            if (seg.kind === 'steep_hill_up' || seg.kind === 'steep_hill_down') {
+              const boost = seg.obstacles.find((o) => o.kind === 'boost_pad');
+              expect(boost).toBeDefined();
+              expect(Math.abs(boost!.pitch ?? 0)).toBeGreaterThan(0.15);
+            }
           }
 
           // Track progresses monotonically toward -Z overall (no self-intersection)

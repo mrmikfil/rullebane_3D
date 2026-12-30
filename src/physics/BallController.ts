@@ -23,6 +23,7 @@ export class BallController {
   public collider!: RAPIER.Collider;
 
   public isGrounded = false;
+  public inSlowZone = false;
   public speed = 0;
   public horizontalSpeed = 0;
 
@@ -52,6 +53,8 @@ export class BallController {
   private readonly tmpForward = new THREE.Vector3();
   private readonly tmpRight = new THREE.Vector3();
   private readonly tmpDir = new THREE.Vector3();
+  private readonly tmpNormal = new THREE.Vector3();
+  private readonly worldUp = new THREE.Vector3(0, 1, 0);
 
   constructor(material: THREE.Material, shadowTexture: THREE.Texture) {
     const geo = new THREE.SphereGeometry(this.baseRadius, 40, 32);
@@ -342,8 +345,9 @@ export class BallController {
     const baseAccel = isIce ? (this.difficulty === 'easy' ? 29 : 23) : 34;
     // Gentle uphill climb assist so steep rollercoaster climbs always feel punchy!
     const uphillBoost = this.isGrounded && vel.y > 0.35 ? 1.28 : 1.0;
+    const slowMul = this.isGrounded && this.inSlowZone ? 0.48 : 1.0;
     const airControl = 0.45;
-    const accel = (this.isGrounded ? baseAccel : baseAccel * airControl) * uphillBoost;
+    const accel = (this.isGrounded ? baseAccel : baseAccel * airControl) * uphillBoost * slowMul;
     const mass = this.body.mass();
 
     let fx = 0;
@@ -383,12 +387,19 @@ export class BallController {
       fz = -vel.z * naturalBrake * mass;
     }
 
+    // Thick viscous drag when rolling through mud / slime / deep snow slow zones
+    if (this.isGrounded && this.inSlowZone) {
+      const drag = 5.4 * mass;
+      fx -= vel.x * drag;
+      fz -= vel.z * drag;
+    }
+
     // Apply steering force
     this.body.applyImpulse({ x: fx * dt, y: 0, z: fz * dt }, true);
 
     // Soft max horizontal speed cap (allows boost pads to briefly exceed it)
     const afterVel = this.body.linvel();
-    const maxSpeed =
+    const baseMaxSpeed =
       this.boostTimer > 0
         ? 25
         : this.difficulty === 'easy'
@@ -396,6 +407,7 @@ export class BallController {
           : this.difficulty === 'medium'
             ? 14.5
             : 16.0;
+    const maxSpeed = this.isGrounded && this.inSlowZone ? 5.6 : baseMaxSpeed;
     const hSpeedAfter = Math.hypot(afterVel.x, afterVel.z);
     if (hSpeedAfter > maxSpeed) {
       const targetSpeed = hSpeedAfter + (maxSpeed - hSpeedAfter) * Math.min(1, dt * 6);
@@ -436,7 +448,8 @@ export class BallController {
     const superMul = this.hasPowerup('superjump') ? 1.32 : 1;
     // Scale jump impulse slightly for lower space gravity so jumps feel lofty & controlled
     const gScale = Math.sqrt(Math.max(0.55, gravityScale));
-    const jumpSpeed = 11.6 * gScale * superMul * multiplier;
+    const slowJumpMul = this.inSlowZone ? 0.82 : 1.0;
+    const jumpSpeed = 11.6 * gScale * superMul * multiplier * slowJumpMul;
     // Always launch cleanly upward even if slightly descending off a lip
     const nextVy = Math.min(jumpSpeed * 1.25, Math.max(jumpSpeed, vel.y + jumpSpeed * 0.35));
     this.body.setLinvel({ x: vel.x, y: nextVy, z: vel.z }, true);
@@ -482,14 +495,24 @@ export class BallController {
       smoothBase * invSqrtY
     );
 
-    // Raycast drop-shadow directly beneath interpolated ball
+    // Surface-normal-aligned drop shadow beneath interpolated ball (zero clipping on slopes!)
     const p = this.mesh.position;
-    const shadowHit = physics.raycastDown(p.x, p.y, p.z, 18, this.collider);
+    const shadowHit = physics.raycastDownWithNormal(p.x, p.y, p.z, 18, this.collider);
     if (shadowHit) {
       const distBelow = Math.max(0, shadowHit.distance - this.currentRadius);
       const shrink = Math.max(0.35, 1 - distBelow * 0.08);
+      this.tmpNormal.set(shadowHit.normal.x, shadowHit.normal.y, shadowHit.normal.z);
+      if (this.tmpNormal.lengthSq() > 0.001 && this.tmpNormal.y > -0.95) {
+        this.tmpNormal.normalize();
+        if (this.tmpNormal.y < 0) this.tmpNormal.negate();
+        this.shadowMesh.quaternion.setFromUnitVectors(this.worldUp, this.tmpNormal);
+      } else {
+        this.shadowMesh.quaternion.identity();
+      }
       this.shadowMesh.visible = true;
-      this.shadowMesh.position.set(p.x, shadowHit.hitY + 0.035, p.z);
+      this.shadowMesh.position
+        .set(p.x, shadowHit.hitY, p.z)
+        .addScaledVector(this.tmpNormal, 0.045);
       this.shadowMesh.scale.setScalar(shrink * targetScale);
       (this.shadowMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(
         0.12,

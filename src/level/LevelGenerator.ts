@@ -101,6 +101,7 @@ export function generateLevel(options: {
       segKind === 'trampoline_run' ||
       segKind === 'narrow_beam' ||
       segKind === 'tilted_deck' ||
+      segKind === 'crumble_bridge' ||
       segKind === 'moving_platform_h' ||
       segKind === 'moving_platform_v'
     ) {
@@ -232,6 +233,7 @@ export function generateLevel(options: {
           'steep_hill_down',
           'drop_fall',
           'trampoline_run',
+          'crumble_bridge',
           'gauntlet',
           'narrow_beam',
           'tilted_deck',
@@ -423,26 +425,44 @@ export function generateLevel(options: {
         addStar({ x: pt.x, y: pt.y + 1.2, z: pt.z });
       }
     } else if (kind === 'steep_hill_up' || kind === 'steep_hill_down') {
-      // Dramatic rollercoaster climb / plunge with boost pads!
+      // Dramatic rollercoaster climb / plunge with slope-aligned boost pads!
       const isUp = kind === 'steep_hill_up';
       const delta = isUp ? rng.range(5.8, 7.6) : -rng.range(5.8, 7.8);
       const len = rng.range(16, 20);
+      const pitch = Math.atan2(delta, len);
       const seg = buildSegmentBase(kind, len, baseWidth + 0.8, delta, 0);
-      // Put a glowing boost pad near the start to rocket up hills or launch down plunges!
       seg.obstacles.push({
         id: `obs_${obsIdCounter++}`,
         kind: 'boost_pad',
         position: {
-          x: seg.start.x + fBefore.x * 2.4,
-          y: seg.start.y + (delta * 2.4) / len,
-          z: seg.start.z + fBefore.z * 2.4,
+          x: seg.start.x + fBefore.x * 2.8,
+          y: seg.start.y + (delta * 2.8) / len,
+          z: seg.start.z + fBefore.z * 2.8,
         },
         yaw: seg.startYaw,
+        pitch,
         width: Math.min(3.6, seg.width * 0.55),
         speed: isUp ? 22 : 24,
         phase: 0,
         range: 0,
       });
+      if (!isUp) {
+        // Exciting mid-air bonus ring hovering over the steep plunge!
+        seg.obstacles.push({
+          id: `obs_${obsIdCounter++}`,
+          kind: 'sky_ring',
+          position: {
+            x: seg.mid.x,
+            y: seg.mid.y + 2.8,
+            z: seg.mid.z,
+          },
+          yaw: seg.startYaw,
+          width: 2.2,
+          speed: 0,
+          phase: 0,
+          range: 0,
+        });
+      }
       for (const frac of [0.35, 0.68]) {
         addStar({
           x: seg.start.x + (seg.end.x - seg.start.x) * frac,
@@ -464,6 +484,21 @@ export function generateLevel(options: {
       };
       seg.samples = [seg.start, landPt, seg.mid, seg.end];
 
+      // Cascade of 4 stars tracing the drop arc + mid-air bonus sky ring!
+      seg.obstacles.push({
+        id: `obs_${obsIdCounter++}`,
+        kind: 'sky_ring',
+        position: {
+          x: seg.start.x + fBefore.x * (launchGap * 0.55),
+          y: seg.start.y - dropH * 0.25 + 1.8,
+          z: seg.start.z + fBefore.z * (launchGap * 0.55),
+        },
+        yaw: seg.startYaw,
+        width: 2.2,
+        speed: 0,
+        phase: 0,
+        range: 0,
+      });
       for (let i = 0; i < 4; i++) {
         const frac = (i + 0.5) / 4;
         addStar({
@@ -573,6 +608,23 @@ export function generateLevel(options: {
           z: pt.z + rBefore.z * lat,
         });
       }
+    } else if (kind === 'crumble_bridge') {
+      // 4 crumbling falling tiles spanning a gap — keep rolling so you don't drop!
+      const tileLen = 4.2;
+      const tileGap = 0.55;
+      const stride = tileLen + tileGap;
+      const totalGap = stride * 4;
+      const landingLen = 8.5;
+      const seg = buildSegmentBase('crumble_bridge', landingLen, Math.max(baseWidth, 5.2), 0, 0, totalGap);
+      seg.guardrails = 'none';
+      for (let ci = 0; ci < 3; ci++) {
+        const d = tileLen * 0.5 + ci * stride + 0.5;
+        addStar({
+          x: seg.start.x + fBefore.x * d,
+          y: seg.start.y + 1.3,
+          z: seg.start.z + fBefore.z * d,
+        });
+      }
     } else if (kind === 'gauntlet') {
       // Exciting corridor with 3 moving obstacles (pendulums, sliding gates, wind fans, pushers, sweepers)!
       const len = rng.range(24, 28);
@@ -626,18 +678,19 @@ export function generateLevel(options: {
     } else if (kind === 'ramp_up' || kind === 'ramp_down') {
       const delta = kind === 'ramp_up' ? rng.range(2.6, 4.2) : -rng.range(2.4, 4.0);
       const len = rng.range(14, 18);
+      const pitch = Math.atan2(delta, len);
       const seg = buildSegmentBase(kind, len, baseWidth + 0.4, delta, 0);
       if (kind === 'ramp_down' && rng.chance(0.65)) {
-        // Fun boost pad at top of downhill!
         seg.obstacles.push({
           id: `obs_${obsIdCounter++}`,
           kind: 'boost_pad',
           position: {
-            x: seg.start.x + fBefore.x * 2.5,
-            y: seg.start.y + (delta * 2.5) / len,
-            z: seg.start.z + fBefore.z * 2.5,
+            x: seg.start.x + fBefore.x * 2.8,
+            y: seg.start.y + (delta * 2.8) / len,
+            z: seg.start.z + fBefore.z * 2.8,
           },
           yaw: seg.startYaw,
+          pitch,
           width: Math.min(3.4, seg.width * 0.55),
           speed: 20,
           phase: 0,
@@ -748,6 +801,21 @@ export function generateLevel(options: {
       const len = rng.range(16, 20);
       const seg = buildSegmentBase('split_path', len, baseWidth, 0, 0);
       seg.branchWidth = Math.max(2.6, baseWidth * 0.55);
+      // Reward taking the wooden side branch by placing a sticky mud/slime puddle on the main track!
+      seg.obstacles.push({
+        id: `obs_${obsIdCounter++}`,
+        kind: 'slow_zone',
+        position: {
+          x: seg.mid.x,
+          y: seg.mid.y,
+          z: seg.mid.z,
+        },
+        yaw: seg.startYaw,
+        width: Math.min(seg.width * 0.78, 5.4),
+        speed: 0,
+        phase: 0,
+        range: 4.0,
+      });
       // Extra reward stars on the bonus side branch
       const sideOffset = seg.width * 0.5 + seg.branchWidth * 0.65 + 1.2;
       for (let i = 1; i <= 3; i++) {
@@ -934,6 +1002,23 @@ export function generateLevel(options: {
         });
       }
 
+      // Add a sticky mud/slime slow puddle on straight segments sometimes for extra texture!
+      if (s > 0 && rng.chance(0.55)) {
+        seg.obstacles.push({
+          id: `obs_${obsIdCounter++}`,
+          kind: 'slow_zone',
+          position: {
+            x: seg.start.x + fBefore.x * (len * 0.25),
+            y: seg.start.y,
+            z: seg.start.z + fBefore.z * (len * 0.25),
+          },
+          yaw: seg.startYaw,
+          width: Math.min(seg.width * 0.75, 5.2),
+          speed: 0,
+          phase: 0,
+          range: 3.6,
+        });
+      }
       // Stars along straightaway
       const starCount = rng.int(1, 2);
       for (let i = 0; i < starCount; i++) {

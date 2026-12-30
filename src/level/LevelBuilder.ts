@@ -55,6 +55,46 @@ export interface WindZone {
   strength: number;
 }
 
+export interface AnimatedWindStreak {
+  mesh: THREE.Mesh;
+  startX: number;
+  startZ: number;
+  spanX: number;
+  spanZ: number;
+  baseY: number;
+  phase: number;
+  speed: number;
+}
+
+export interface ActiveCrumbleTile {
+  body: ReturnType<PhysicsWorld['addKinematicBox']>;
+  mesh: THREE.Mesh;
+  basePos: THREE.Vector3;
+  currentY: number;
+  fallVel: number;
+  state: 'idle' | 'shaking' | 'falling' | 'fallen';
+  timer: number;
+  shakeDuration: number;
+  halfWidth: number;
+  halfLength: number;
+}
+
+export interface ActiveSlowZone {
+  position: THREE.Vector3;
+  radiusX: number;
+  radiusZ: number;
+  mesh: THREE.Mesh;
+}
+
+export interface ActiveSkyRing {
+  id: string;
+  mesh: THREE.Mesh;
+  position: THREE.Vector3;
+  radius: number;
+  collected: boolean;
+  phase: number;
+}
+
 export interface PadTrigger {
   kind: 'jump_pad' | 'boost_pad' | 'slalom_bumper';
   position: THREE.Vector3;
@@ -110,6 +150,10 @@ export class BuiltLevel {
   public readonly pins: ActivePin[] = [];
   public readonly pinGroups = new Map<string, PinGroup>();
   public readonly windZones: WindZone[] = [];
+  public readonly windVisuals: AnimatedWindStreak[] = [];
+  public readonly crumbleTiles: ActiveCrumbleTile[] = [];
+  public readonly slowZones: ActiveSlowZone[] = [];
+  public readonly skyRings: ActiveSkyRing[] = [];
   public readonly pads: PadTrigger[] = [];
   public readonly kinematicVisuals: KinematicVisual[] = [];
   public readonly animatedProps: AnimatedProp[] = [];
@@ -252,6 +296,60 @@ export class BuiltLevel {
       }
     }
 
+    // Animate flowing wind fan gust ribbons
+    for (const wv of this.windVisuals) {
+      const t = (time * wv.speed + wv.phase) % 1;
+      wv.mesh.position.set(
+        wv.startX + wv.spanX * t,
+        wv.baseY + Math.sin(t * Math.PI * 2 + wv.phase * 5) * 0.22,
+        wv.startZ + wv.spanZ * t
+      );
+      const fade = Math.sin(t * Math.PI);
+      wv.mesh.scale.set(0.55 + fade * 0.65, 1, 1);
+      (wv.mesh.material as THREE.MeshBasicMaterial).opacity = fade * 0.72;
+    }
+
+    // Rotate golden mid-air bonus sky rings
+    for (const sr of this.skyRings) {
+      if (sr.collected) continue;
+      sr.mesh.rotation.y = time * 1.4 + sr.phase;
+    }
+
+    // Animate crumbling falling tiles
+    for (const ct of this.crumbleTiles) {
+      if (ct.state === 'idle') {
+        ct.mesh.position.copy(ct.basePos);
+        ct.body.setNextKinematicTranslation({ x: ct.basePos.x, y: ct.basePos.y, z: ct.basePos.z });
+      } else if (ct.state === 'shaking') {
+        ct.timer += dt;
+        const jx = (Math.random() - 0.5) * 0.16;
+        const jz = (Math.random() - 0.5) * 0.16;
+        ct.mesh.position.set(ct.basePos.x + jx, ct.basePos.y - 0.04, ct.basePos.z + jz);
+        ct.body.setNextKinematicTranslation({ x: ct.basePos.x, y: ct.basePos.y, z: ct.basePos.z });
+        if (ct.timer >= ct.shakeDuration) {
+          ct.state = 'falling';
+          ct.timer = 0;
+          ct.fallVel = 0;
+        }
+      } else if (ct.state === 'falling') {
+        ct.timer += dt;
+        ct.fallVel -= 26 * dt;
+        ct.currentY += ct.fallVel * dt;
+        ct.mesh.position.set(ct.basePos.x, ct.currentY, ct.basePos.z);
+        ct.body.setNextKinematicTranslation({ x: ct.basePos.x, y: ct.currentY, z: ct.basePos.z });
+        if (ct.currentY < ct.basePos.y - 18) {
+          ct.state = 'fallen';
+          ct.timer = 0;
+          ct.mesh.visible = false;
+        }
+      } else if (ct.state === 'fallen') {
+        ct.timer += dt;
+        if (ct.timer >= 3.8) {
+          this.resetCrumbleTile(ct);
+        }
+      }
+    }
+
     for (const cp of this.checkpoints) {
       cp.ringMesh.rotation.z = cp.activated ? time * 2.4 : time * 0.65;
     }
@@ -262,7 +360,25 @@ export class BuiltLevel {
     }
     if (this.finishStar) {
       this.finishStar.rotation.y = time * 2.2;
-      this.finishStar.position.y = 2.6 + Math.sin(time * 3.0) * 0.25;
+      this.finishStar.position.y = 2.95 + Math.sin(time * 3.0) * 0.22;
+    }
+  }
+
+  public resetCrumbleTile(ct: ActiveCrumbleTile): void {
+    ct.state = 'idle';
+    ct.timer = 0;
+    ct.fallVel = 0;
+    ct.currentY = ct.basePos.y;
+    ct.mesh.visible = true;
+    ct.mesh.position.copy(ct.basePos);
+    (ct.mesh.material as THREE.MeshStandardMaterial).emissive.setHex(0x000000);
+    (ct.mesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0;
+    ct.body.setNextKinematicTranslation({ x: ct.basePos.x, y: ct.basePos.y, z: ct.basePos.z });
+  }
+
+  public resetAllCrumbleTiles(): void {
+    for (const ct of this.crumbleTiles) {
+      this.resetCrumbleTile(ct);
     }
   }
 
@@ -278,6 +394,10 @@ export class BuiltLevel {
     this.pins.length = 0;
     this.pinGroups.clear();
     this.windZones.length = 0;
+    this.windVisuals.length = 0;
+    this.crumbleTiles.length = 0;
+    this.slowZones.length = 0;
+    this.skyRings.length = 0;
     this.pads.length = 0;
     this.kinematicVisuals.length = 0;
     this.animatedProps.length = 0;
@@ -384,7 +504,7 @@ function createIslandCapGeometry(): THREE.BufferGeometry {
   return new THREE.LatheGeometry(pts, 20);
 }
 
-/** Builds a watertight curved/wave/tapered/tilted ribbon mesh with flush flat end-caps! */
+/** Builds a watertight ribbon subdivided into 4 columns (5 vertices/row) so the u=0.5 centerline never kinks! */
 function buildRibbonGeometry(
   samples: Vec3[],
   yaws: number[],
@@ -403,6 +523,8 @@ function buildRibbonGeometry(
   const sideUv: number[] = [];
   const sideIdx: number[] = [];
 
+  const cols = 4; // 5 vertices across: u = 0, 0.25, 0.5, 0.75, 1.0
+  const vertsPerRow = cols + 1;
   let distAccum = 0;
   const lastIdx = samples.length - 1;
   const tmpRight = new THREE.Vector3();
@@ -430,16 +552,26 @@ function buildRibbonGeometry(
     tmpUp.set(0, 1, 0).applyEuler(tmpEuler);
 
     const hw = w * 0.5;
+    const vCoord = distAccum / 10;
+
+    // Subdivided top surface with exact spine vertex at u=0.5!
+    for (let c = 0; c <= cols; c++) {
+      const u = c / cols;
+      const lat = (u - 0.5) * 2 * hw;
+      topPos.push(
+        p.x + tmpRight.x * lat,
+        p.y + tmpRight.y * lat,
+        p.z + tmpRight.z * lat
+      );
+      topUv.push(u, vCoord);
+    }
+
     const lx = p.x - tmpRight.x * hw;
     const ly = p.y - tmpRight.y * hw;
     const lz = p.z - tmpRight.z * hw;
     const rx = p.x + tmpRight.x * hw;
     const ry = p.y + tmpRight.y * hw;
     const rz = p.z + tmpRight.z * hw;
-    const vCoord = distAccum / 10;
-
-    topPos.push(lx, ly, lz, rx, ry, rz);
-    topUv.push(0, vCoord, 1, vCoord);
 
     sidePos.push(
       lx, ly, lz, lx - tmpUp.x * thickness, ly - tmpUp.y * thickness, lz - tmpUp.z * thickness,
@@ -448,24 +580,23 @@ function buildRibbonGeometry(
     sideUv.push(0, 1, 0, 0, 0, 1, 0, 0);
 
     if (i < lastIdx) {
-      const base = i * 2;
-      topIdx.push(base, base + 1, base + 2);
-      topIdx.push(base + 1, base + 3, base + 2);
+      const rowA = i * vertsPerRow;
+      const rowB = (i + 1) * vertsPerRow;
+      for (let c = 0; c < cols; c++) {
+        topIdx.push(rowA + c, rowA + c + 1, rowB + c);
+        topIdx.push(rowA + c + 1, rowB + c + 1, rowB + c);
+      }
 
       const sb = i * 4;
-      // Left outer skirt
       sideIdx.push(sb, sb + 4, sb + 1);
       sideIdx.push(sb + 1, sb + 4, sb + 5);
-      // Right outer skirt
       sideIdx.push(sb + 2, sb + 3, sb + 6);
       sideIdx.push(sb + 3, sb + 7, sb + 6);
-      // Solid underside
       sideIdx.push(sb + 1, sb + 5, sb + 3);
       sideIdx.push(sb + 3, sb + 5, sb + 7);
     }
   }
 
-  // Front & back solid end-caps
   sideIdx.push(0, 1, 2);
   sideIdx.push(1, 3, 2);
   const eb = lastIdx * 4;
@@ -1002,6 +1133,79 @@ export function buildLevel(
           );
         }
       }
+    } else if (seg.kind === 'crumble_bridge') {
+      // 4 crumbling tiles spanning a chasm -> landing deck!
+      const f = forwardDir(seg.startYaw);
+      const tileLen = 4.2;
+      const tileGap = 0.55;
+      const stride = tileLen + tileGap;
+      const totalGap = seg.gapLength ?? stride * 4;
+      const tileW = Math.min(seg.width, 4.6);
+      const shakeDur =
+        definition.difficulty === 'easy'
+          ? 1.25
+          : definition.difficulty === 'medium'
+            ? 0.78
+            : 0.48;
+      const tileGeo = built.trackGeometry(new THREE.BoxGeometry(tileW, seg.thickness, tileLen));
+      const q = yawToQuat(seg.startYaw, 0);
+
+      for (let ti = 0; ti < 4; ti++) {
+        const d = tileLen * 0.5 + ti * stride;
+        const tx = seg.start.x + f.x * d;
+        const ty = seg.start.y - seg.thickness * 0.5;
+        const tz = seg.start.z + f.z * d;
+        const tileMat = built.trackMaterial(
+          new THREE.MeshStandardMaterial({
+            color: 0xd97706,
+            map: textures.woodBridgeTexture,
+            roughness: 0.65,
+          })
+        );
+        const mesh = new THREE.Mesh(tileGeo, tileMat);
+        mesh.position.set(tx, ty, tz);
+        mesh.quaternion.copy(q);
+        mesh.receiveShadow = true;
+        mesh.castShadow = true;
+        built.group.add(mesh);
+
+        const body = physics.addKinematicBox(
+          tx,
+          ty,
+          tz,
+          tileW * 0.5,
+          seg.thickness * 0.5,
+          tileLen * 0.5,
+          0.7,
+          0.08,
+          { x: q.x, y: q.y, z: q.z, w: q.w }
+        );
+        built.crumbleTiles.push({
+          body,
+          mesh,
+          basePos: new THREE.Vector3(tx, ty, tz),
+          currentY: ty,
+          fallVel: 0,
+          state: 'idle',
+          timer: 0,
+          shakeDuration: shakeDur,
+          halfWidth: tileW * 0.5 + 0.35,
+          halfLength: tileLen * 0.5 + 0.35,
+        });
+      }
+
+      const landCenterDist = totalGap + seg.length * 0.5;
+      addDeckSlab(
+        seg.start.x + f.x * landCenterDist,
+        seg.start.y,
+        seg.start.z + f.z * landCenterDist,
+        seg.width,
+        seg.length,
+        seg.thickness,
+        seg.startYaw,
+        0,
+        definition.difficulty === 'hard' ? 'none' : 'both'
+      );
     } else if (seg.kind === 'ramp_up' || seg.kind === 'ramp_down' || seg.kind === 'steep_hill_up' || seg.kind === 'steep_hill_down') {
       const horizLen = seg.length;
       const slopeLen = Math.hypot(horizLen, seg.elevationDelta);
@@ -1141,7 +1345,7 @@ export function buildLevel(
     }
 
     for (const obs of seg.obstacles) {
-      buildObstacle(obs, built, physics, theme.accentColor, boostMat, jumpPadMat, bowlingPinGeo, bowlingPinMat);
+      buildObstacle(obs, built, physics, textures, theme.accentColor, boostMat, jumpPadMat, bowlingPinGeo, bowlingPinMat);
     }
   }
 
@@ -1158,19 +1362,20 @@ export function buildLevel(
     padMesh.receiveShadow = true;
     cpGroup.add(padMesh);
 
-    const pillarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.34, 4.4, 14));
+    const pillarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.34, 4.6, 14));
     const pillarMat = built.trackMaterial(
       new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.25, clearcoat: 0.7 })
     );
     const lp = new THREE.Mesh(pillarGeo, pillarMat);
-    lp.position.set(-2.9, 2.2, 0);
+    lp.position.set(-2.9, 2.3, 0);
     lp.castShadow = true;
     const rp = new THREE.Mesh(pillarGeo, pillarMat);
-    rp.position.set(2.9, 2.2, 0);
+    rp.position.set(2.9, 2.3, 0);
     rp.castShadow = true;
     cpGroup.add(lp, rp);
 
-    const ringGeo = built.trackGeometry(new THREE.TorusGeometry(2.65, 0.22, 16, 40));
+    // Non-clipping ring: bottom edge sits cleanly above the 0.14 pad (2.75 - 2.35 - 0.2 = +0.20)
+    const ringGeo = built.trackGeometry(new THREE.TorusGeometry(2.35, 0.2, 16, 40));
     const ringMat = built.trackMaterial(
       new THREE.MeshStandardMaterial({
         color: 0x38bdf8,
@@ -1181,7 +1386,7 @@ export function buildLevel(
       })
     );
     const ringMesh = new THREE.Mesh(ringGeo, ringMat);
-    ringMesh.position.set(0, 2.65, 0);
+    ringMesh.position.set(0, 2.75, 0);
     cpGroup.add(ringMesh);
 
     const beamGeo = built.trackGeometry(new THREE.CylinderGeometry(0.32, 1.0, 14, 16, 1, true));
@@ -1240,7 +1445,7 @@ export function buildLevel(
     })
   );
   const finStar = new THREE.Mesh(finGoalStarGeo, finGoalStarMat);
-  finStar.position.set(0, 2.6, 0);
+  finStar.position.set(0, 2.95, 0);
   fGroup.add(finStar);
   built.finishStar = finStar;
 
@@ -1260,7 +1465,8 @@ export function buildLevel(
   fGroup.add(beacon);
   built.finishBeacon = beacon;
 
-  const goalTrophyGeo = built.trackGeometry(new THREE.TorusGeometry(2.9, 0.28, 16, 40));
+  // Non-clipping finish ring (bottom edge at 2.95 - 2.45 - 0.24 = +0.26 above checkered plaza)
+  const goalTrophyGeo = built.trackGeometry(new THREE.TorusGeometry(2.45, 0.24, 16, 40));
   const goalTrophyMat = built.trackMaterial(
     new THREE.MeshPhysicalMaterial({
       color: 0xfacc15,
@@ -1272,7 +1478,7 @@ export function buildLevel(
     })
   );
   const goalRing = new THREE.Mesh(goalTrophyGeo, goalTrophyMat);
-  goalRing.position.set(0, 2.6, 0);
+  goalRing.position.set(0, 2.95, 0);
   fGroup.add(goalRing);
   built.group.add(fGroup);
 
@@ -1346,6 +1552,7 @@ function buildObstacle(
   obs: ObstacleData,
   built: BuiltLevel,
   physics: PhysicsWorld,
+  textures: TextureGenerator,
   accentColor: number,
   boostMat: THREE.Material,
   jumpPadMat: THREE.Material,
@@ -1356,17 +1563,22 @@ function buildObstacle(
   const r = rightDir(obs.yaw);
 
   if (obs.kind === 'boost_pad') {
-    const geo = built.trackGeometry(new THREE.BoxGeometry(obs.width, 0.12, 4.4));
+    const pitch = obs.pitch ?? 0;
+    const q = yawToQuat(obs.yaw, pitch);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+    const geo = built.trackGeometry(new THREE.BoxGeometry(obs.width, 0.1, 4.4));
     const mesh = new THREE.Mesh(geo, boostMat);
-    mesh.position.set(obs.position.x, obs.position.y + 0.06, obs.position.z);
-    mesh.rotation.y = obs.yaw;
+    mesh.position
+      .set(obs.position.x, obs.position.y, obs.position.z)
+      .addScaledVector(up, 0.08);
+    mesh.quaternion.copy(q);
     built.group.add(mesh);
 
-    const railGeo = built.trackGeometry(new THREE.BoxGeometry(0.18, 0.24, 4.4));
+    const railGeo = built.trackGeometry(new THREE.BoxGeometry(0.18, 0.22, 4.4));
     const railMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0x22d3ee }));
     for (const s of [-1, 1]) {
       const strip = new THREE.Mesh(railGeo, railMat);
-      strip.position.set(s * (obs.width * 0.5 + 0.08), 0.1, 0);
+      strip.position.set(s * (obs.width * 0.5 + 0.08), 0.08, 0);
       mesh.add(strip);
     }
 
@@ -1379,6 +1591,55 @@ function buildObstacle(
       speed: obs.speed,
       cooldown: 0,
       mesh,
+    });
+  } else if (obs.kind === 'slow_zone') {
+    const w = obs.width;
+    const l = obs.range || 3.8;
+    const geo = built.trackGeometry(new THREE.PlaneGeometry(w, l));
+    geo.rotateX(-Math.PI / 2);
+    const mat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        map: textures.getSlowZoneTexture(built.definition.theme),
+        transparent: true,
+        roughness: 0.15,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+      })
+    );
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(obs.position.x, obs.position.y + 0.03, obs.position.z);
+    mesh.rotation.y = obs.yaw;
+    built.group.add(mesh);
+    built.slowZones.push({
+      position: new THREE.Vector3(obs.position.x, obs.position.y + 0.5, obs.position.z),
+      radiusX: w * 0.45,
+      radiusZ: l * 0.45,
+      mesh,
+    });
+  } else if (obs.kind === 'sky_ring') {
+    const ringGeo = built.trackGeometry(new THREE.TorusGeometry(2.15, 0.22, 14, 36));
+    const ringMat = built.trackMaterial(
+      new THREE.MeshPhysicalMaterial({
+        color: 0xfde047,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.72,
+        metalness: 0.8,
+        roughness: 0.15,
+        clearcoat: 1,
+      })
+    );
+    const mesh = new THREE.Mesh(ringGeo, ringMat);
+    mesh.position.set(obs.position.x, obs.position.y, obs.position.z);
+    mesh.rotation.y = obs.yaw;
+    built.group.add(mesh);
+    built.skyRings.push({
+      id: obs.id,
+      mesh,
+      position: new THREE.Vector3(obs.position.x, obs.position.y, obs.position.z),
+      radius: 2.35,
+      collected: false,
+      phase: Math.random() * Math.PI * 2,
     });
   } else if (obs.kind === 'jump_pad') {
     const baseGeo = built.trackGeometry(new THREE.CylinderGeometry(obs.width * 0.52, obs.width * 0.58, 0.24, 28));
@@ -1702,16 +1963,34 @@ function buildObstacle(
     built.group.add(g);
     built.animatedProps.push({ obj: blades, baseY: 0, phase: 0, speed: 0, bobAmp: 0, spinZ: 6.5 });
 
-    // Translucent breezy air streaks flowing across the track
-    const streakGeo = built.trackGeometry(new THREE.BoxGeometry(obs.width * 0.85, 0.12, 0.22));
-    const streakMat = built.trackMaterial(
-      new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.5 })
-    );
-    for (let si = 0; si < 3; si++) {
+    // 8 animated wind-gust ribbons blowing continuously across the track!
+    const streakGeo = built.trackGeometry(new THREE.BoxGeometry(2.4, 0.1, 0.18));
+    const startSideX = obs.position.x + r.x * side * (obs.width * 0.5 + 0.6);
+    const startSideZ = obs.position.z + r.z * side * (obs.width * 0.5 + 0.6);
+    const spanX = r.x * pushDir * (obs.width + 1.8);
+    const spanZ = r.z * pushDir * (obs.width + 1.8);
+    for (let si = 0; si < 8; si++) {
+      const streakMat = built.trackMaterial(
+        new THREE.MeshBasicMaterial({
+          color: si % 2 === 0 ? 0xe0f2fe : 0x7dd3fc,
+          transparent: true,
+          opacity: 0.6,
+          depthWrite: false,
+        })
+      );
       const streak = new THREE.Mesh(streakGeo, streakMat);
-      streak.position.set(obs.position.x, obs.position.y + 0.9 + si * 0.75, obs.position.z + (si - 1) * 1.4);
       streak.rotation.y = obs.yaw;
       built.group.add(streak);
+      built.windVisuals.push({
+        mesh: streak,
+        startX: startSideX + f.x * ((si % 4) - 1.5) * 1.45,
+        startZ: startSideZ + f.z * ((si % 4) - 1.5) * 1.45,
+        spanX,
+        spanZ,
+        baseY: obs.position.y + 0.8 + (si % 3) * 0.85,
+        phase: si / 8,
+        speed: 0.95 + (si % 3) * 0.25,
+      });
     }
 
     built.windZones.push({

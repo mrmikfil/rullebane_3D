@@ -57,6 +57,7 @@ export type SegmentKind =
   | 'steep_hill_down'
   | 'drop_fall'
   | 'trampoline_run'
+  | 'crumble_bridge'
   | 'bridge'
   | 'gap'
   | 'moving_platform_h'
@@ -79,6 +80,8 @@ export type ObstacleKind =
   | 'pendulum'
   | 'sliding_gate'
   | 'wind_fan'
+  | 'slow_zone'
+  | 'sky_ring'
   | 'bowling_pins'
   | 'slalom_bumper';
 
@@ -93,6 +96,7 @@ export interface ObstacleData {
   kind: ObstacleKind;
   position: Vec3;
   yaw: number;
+  pitch?: number;
   width: number;
   speed: number;
   phase: number;

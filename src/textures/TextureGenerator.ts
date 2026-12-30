@@ -31,6 +31,7 @@ export class TextureGenerator {
   private trackBumpCache = new Map<ThemeId, THREE.CanvasTexture>();
   private sideTexCache = new Map<ThemeId, THREE.CanvasTexture>();
   private skyTexCache = new Map<ThemeId, THREE.CanvasTexture>();
+  private slowZoneTexCache = new Map<ThemeId, THREE.CanvasTexture>();
   private envRT: THREE.WebGLRenderTarget | null = null;
 
   public readonly shadowTexture: THREE.CanvasTexture;
@@ -223,6 +224,50 @@ export class TextureGenerator {
     if (cached) return cached;
     const tex = this.createSkyTexture(theme);
     this.skyTexCache.set(theme, tex);
+    return tex;
+  }
+
+  public getSlowZoneTexture(theme: ThemeId): THREE.CanvasTexture {
+    const cached = this.slowZoneTexCache.get(theme);
+    if (cached) return cached;
+    const tex = this.createSlowZoneTexture(theme);
+    this.slowZoneTexCache.set(theme, tex);
+    return tex;
+  }
+
+  private createSlowZoneTexture(theme: ThemeId): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(256, 256);
+    ctx.clearRect(0, 0, 256, 256);
+    const palette: Record<ThemeId, [string, string, string]> = {
+      grass: ['#5c3214', '#7c471b', '#a16207'], // mud
+      waterpark: ['#ec4899', '#f9a8d4', '#ffffff'], // foam puddle
+      ice: ['#bae6fd', '#e0f2fe', '#ffffff'], // deep snow drift
+      space: ['#16a34a', '#4ade80', '#bef264'], // alien slime
+      lava: ['#451a03', '#c2410c', '#f97316'], // thick magma tar
+    };
+    const [base, mid, bubble] = palette[theme];
+    const g = ctx.createRadialGradient(128, 128, 18, 128, 128, 118);
+    g.addColorStop(0, base);
+    g.addColorStop(0.72, mid);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(128, 128, 114, 108, 0.25, 0, Math.PI * 2);
+    ctx.fill();
+    // Organic bubbly blobs
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2;
+      const dist = 24 + (i % 3) * 24;
+      const r = 8 + (i % 4) * 5;
+      ctx.fillStyle = i % 2 === 0 ? bubble : base;
+      ctx.globalAlpha = i % 2 === 0 ? 0.65 : 0.45;
+      ctx.beginPath();
+      ctx.arc(128 + Math.cos(a) * dist, 128 + Math.sin(a) * dist, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   }
 
@@ -1148,6 +1193,7 @@ export class TextureGenerator {
     this.trackBumpCache.forEach((t) => t.dispose());
     this.sideTexCache.forEach((t) => t.dispose());
     this.skyTexCache.forEach((t) => t.dispose());
+    this.slowZoneTexCache.forEach((t) => t.dispose());
     this.shadowTexture.dispose();
     this.glowTexture.dispose();
     this.boostTexture.dispose();

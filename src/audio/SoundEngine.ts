@@ -186,6 +186,16 @@ export class SoundEngine {
     this.playJump();
   }
 
+  public playCrack(): void {
+    this.playTone(170, 95, 0.09, 'sawtooth', 0.12);
+    this.playTone(290, 120, 0.07, 'square', 0.06, 0.03);
+  }
+
+  public playRingBonus(): void {
+    this.playTone(587, 784, 0.16, 'triangle', 0.2, 0);
+    this.playTone(880, 1175, 0.26, 'sine', 0.2, 0.08);
+  }
+
   public dispose(): void {
     if (this.rollOsc) {
       try {

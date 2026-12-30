@@ -228,6 +228,23 @@ export class ParticleSystem {
     );
   }
 
+  public emitSplash(pos: THREE.Vector3, hexColor: number): void {
+    if (Math.random() > 0.45) return;
+    const a = Math.random() * Math.PI * 2;
+    this.spawn(
+      pos.x + Math.cos(a) * 0.35,
+      pos.y - 0.35,
+      pos.z + Math.sin(a) * 0.35,
+      Math.cos(a) * 2.2,
+      2.0 + Math.random() * 1.8,
+      Math.sin(a) * 2.2,
+      hexColor,
+      0.42,
+      0.85,
+      -9
+    );
+  }
+
   public update(dt: number): void {
     let anyChanged = false;
     for (let i = 0; i < MAX_PARTICLES; i++) {

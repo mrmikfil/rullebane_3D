@@ -460,6 +460,7 @@ export class Game {
     if (this.state !== 'PLAYING' || !this.currentLevel || this.resetCooldown > 0) return;
     this.resetCooldown = 0.5;
     this.pendingJump = false;
+    this.currentLevel.resetAllCrumbleTiles();
     this.ball.respawnAt(this.lastCheckpointPos);
     this.cameraCtrl.reset(this.ball.getPosition(), this.lastCheckpointYaw);
     this.sound.playClick();
@@ -473,6 +474,7 @@ export class Game {
 
     // Easy mode grants infinite lives — never frustrating Game Over for Jacob!
     if (this.activeDifficulty === 'easy') {
+      this.currentLevel?.resetAllCrumbleTiles();
       this.ball.respawnAt(this.lastCheckpointPos);
       this.cameraCtrl.reset(this.ball.getPosition(), this.lastCheckpointYaw);
       this.ui.showToast('🛡️ Prøv igen!', 1100);
@@ -496,6 +498,7 @@ export class Game {
       }
       this.setState('GAME_OVER');
     } else {
+      this.currentLevel?.resetAllCrumbleTiles();
       this.ball.respawnAt(this.lastCheckpointPos);
       this.cameraCtrl.reset(this.ball.getPosition(), this.lastCheckpointYaw);
     }
@@ -714,6 +717,59 @@ export class Game {
           { x: wz.dirX * wz.strength * mass * dt, y: 0, z: wz.dirZ * wz.strength * mass * dt },
           true
         );
+      }
+    }
+
+    // Crumbling falling tiles: shake on contact, then drop cleanly!
+    for (const ct of this.currentLevel.crumbleTiles) {
+      if (ct.state !== 'idle') continue;
+      if (
+        Math.abs(pos.x - ct.basePos.x) <= ct.halfWidth &&
+        Math.abs(pos.z - ct.basePos.z) <= ct.halfLength &&
+        Math.abs(pos.y - (ct.basePos.y + 1.1)) <= 1.1
+      ) {
+        ct.state = 'shaking';
+        ct.timer = 0;
+        const m = ct.mesh.material as THREE.MeshStandardMaterial;
+        m.emissive.setHex(0xea580c);
+        m.emissiveIntensity = 0.55;
+        this.sound.playCrack();
+        this.input.rumble(0.18, 70);
+      }
+    }
+
+    // Theme-adapted slow zones (Mudder / Skum / Dyb sne / Rum-slim / Magma-tjære)
+    let inSlow = false;
+    for (const sz of this.currentLevel.slowZones) {
+      if (
+        Math.abs(pos.x - sz.position.x) < sz.radiusX &&
+        Math.abs(pos.z - sz.position.z) < sz.radiusZ &&
+        Math.abs(pos.y - sz.position.y) < 1.5
+      ) {
+        inSlow = true;
+        break;
+      }
+    }
+    this.ball.inSlowZone = inSlow;
+    if (inSlow && this.ball.horizontalSpeed > 1.2) {
+      const th = this.currentLevel.definition.theme;
+      const splashHex =
+        th === 'grass' ? 0x78350f : th === 'space' ? 0x4ade80 : th === 'waterpark' ? 0xf9a8d4 : th === 'ice' ? 0xe0f2fe : 0xf97316;
+      this.particles.emitSplash(pos, splashHex);
+    }
+
+    // Mid-air bonus sky rings (+3 ⭐!)
+    for (const sr of this.currentLevel.skyRings) {
+      if (sr.collected) continue;
+      if (pos.distanceTo(sr.position) <= sr.radius) {
+        sr.collected = true;
+        sr.mesh.visible = false;
+        const prof = this.profiles.getActiveProfile();
+        if (prof) this.profiles.addStars(prof.id, 3);
+        this.sound.playRingBonus();
+        this.input.rumble(0.32, 110);
+        this.particles.burstStars(sr.position, 16);
+        this.ui.showFloatingPop('💍 RING! +3 ⭐', '#fde047');
       }
     }
 

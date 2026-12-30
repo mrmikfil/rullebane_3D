@@ -202,6 +202,36 @@ export class PhysicsWorld {
     };
   }
 
+  public raycastDownWithNormal(
+    x: number,
+    y: number,
+    z: number,
+    maxDist: number,
+    excludeCollider?: RAPIER.Collider
+  ): {
+    distance: number;
+    hitY: number;
+    normal: { x: number; y: number; z: number };
+    collider: RAPIER.Collider;
+  } | null {
+    const ray = new RAPIER.Ray({ x, y, z }, { x: 0, y: -1, z: 0 });
+    const hit = this.world.castRayAndGetNormal(
+      ray,
+      maxDist,
+      true,
+      undefined,
+      undefined,
+      excludeCollider
+    );
+    if (!hit) return null;
+    return {
+      distance: hit.timeOfImpact,
+      hitY: y - hit.timeOfImpact,
+      normal: hit.normal,
+      collider: hit.collider,
+    };
+  }
+
   public dispose(): void {
     this.kinematics.length = 0;
     this.pins.length = 0;
