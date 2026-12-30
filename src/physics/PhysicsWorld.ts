@@ -26,11 +26,15 @@ export class PhysicsWorld {
   public kinematics: KinematicEntry[] = [];
   public pins: DynamicPinEntry[] = [];
   public readonly gravityY: number;
+  private readonly tmpDownRay: RAPIER.Ray;
+  private readonly tmpSegRay: RAPIER.Ray;
 
   constructor(gravityY = -24) {
     this.gravityY = gravityY;
     this.world = new RAPIER.World({ x: 0, y: gravityY, z: 0 });
     this.world.integrationParameters.dt = 1 / 60;
+    this.tmpDownRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
+    this.tmpSegRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
   }
 
   public addStaticBox(
@@ -239,9 +243,11 @@ export class PhysicsWorld {
     maxDist: number,
     excludeCollider?: RAPIER.Collider
   ): { distance: number; hitY: number; collider: RAPIER.Collider } | null {
-    const ray = new RAPIER.Ray({ x, y, z }, { x: 0, y: -1, z: 0 });
+    this.tmpDownRay.origin.x = x;
+    this.tmpDownRay.origin.y = y;
+    this.tmpDownRay.origin.z = z;
     const hit = this.world.castRay(
-      ray,
+      this.tmpDownRay,
       maxDist,
       true,
       undefined,
@@ -268,9 +274,11 @@ export class PhysicsWorld {
     normal: { x: number; y: number; z: number };
     collider: RAPIER.Collider;
   } | null {
-    const ray = new RAPIER.Ray({ x, y, z }, { x: 0, y: -1, z: 0 });
+    this.tmpDownRay.origin.x = x;
+    this.tmpDownRay.origin.y = y;
+    this.tmpDownRay.origin.z = z;
     const hit = this.world.castRayAndGetNormal(
-      ray,
+      this.tmpDownRay,
       maxDist,
       true,
       undefined,
@@ -300,11 +308,13 @@ export class PhysicsWorld {
     const dz = tz - oz;
     const len = Math.hypot(dx, dy, dz);
     if (len < 0.2) return false;
-    const ray = new RAPIER.Ray(
-      { x: ox, y: oy, z: oz },
-      { x: dx / len, y: dy / len, z: dz / len }
-    );
-    const hit = this.world.castRay(ray, len, true, undefined, undefined, excludeCollider);
+    this.tmpSegRay.origin.x = ox;
+    this.tmpSegRay.origin.y = oy;
+    this.tmpSegRay.origin.z = oz;
+    this.tmpSegRay.dir.x = dx / len;
+    this.tmpSegRay.dir.y = dy / len;
+    this.tmpSegRay.dir.z = dz / len;
+    const hit = this.world.castRay(this.tmpSegRay, len, true, undefined, undefined, excludeCollider);
     return hit !== null && hit.timeOfImpact < len - 0.3;
   }
 

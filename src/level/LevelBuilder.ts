@@ -842,6 +842,7 @@ function buildRibbonGeometry(
   const tmpRight = new THREE.Vector3();
   const tmpUp = new THREE.Vector3();
   const tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  let vAccum = 0;
 
   for (let i = 0; i < wSamples.length; i++) {
     const p = wSamples[i];
@@ -852,7 +853,12 @@ function buildRibbonGeometry(
     tmpUp.set(0, 1, 0).applyEuler(tmpEuler);
 
     const hw = w * 0.5;
-    const vCoord = wDists[i] / 10;
+    if (i > 0) {
+      const segD = wDists[i] - wDists[i - 1];
+      const avgW = Math.max(1.6, (wWidths[i] + wWidths[i - 1]) * 0.5);
+      vAccum += segD / avgW;
+    }
+    const vCoord = vAccum;
 
     for (let c = 0; c <= cols; c++) {
       const u = c / cols;
@@ -876,7 +882,8 @@ function buildRibbonGeometry(
       lx, ly, lz, lx - tmpUp.x * thickness, ly - tmpUp.y * thickness, lz - tmpUp.z * thickness,
       rx, ry, rz, rx - tmpUp.x * thickness, ry - tmpUp.y * thickness, rz - tmpUp.z * thickness
     );
-    sideUv.push(0, 1, 0, 0, 0, 1, 0, 0);
+    const sideU = wDists[i] / 4.2;
+    sideUv.push(sideU, 1, sideU, 0, sideU, 1, sideU, 0);
 
     if (i < lastIdx) {
       const rowA = i * vertsPerRow;
@@ -1065,20 +1072,6 @@ function buildQuarterPipeHalfpipe(
   const outerUv: number[] = [];
   const outerIdx: number[] = [];
 
-  const addCap = (rowBase: number, flipNormal: boolean) => {
-    for (let j = 0; j < cols - 1; j++) {
-      const i0 = rowBase + j;
-      const i1 = rowBase + j + 1;
-      // Add cap quad directly to outerPos/outerIdx by duplicating ring vertices in reverse order?
-      // Simpler: index outerPos indices with dedicated cap vertices or shared row index inside outerIdx!
-      // Wait: innerPos and outerPos are separate geometries, so build caps cleanly in outerGeo.
-      void i0;
-      void i1;
-      void flipNormal;
-    }
-  };
-  void addCap;
-
   const lipMat = built.trackMaterial(
     new THREE.MeshStandardMaterial({
       color: seg.kind === 'halfpipe' ? themeAccentColor : 0x22d3ee,
@@ -1092,16 +1085,18 @@ function buildQuarterPipeHalfpipe(
     new THREE.MeshStandardMaterial({
       map: textures.getTrackTexture(definition.theme),
       side: THREE.DoubleSide,
-      roughness: 0.34,
+      roughness: definition.theme === 'lego' ? 0.24 : 0.34,
       metalness: 0.08,
     })
   );
 
-  // Build vertices for every spine station (shared between inner rolling bowl & outer solid shell!)
+  // Build vertices for every spine station (exact 1:1 square UV ratio across bowl width & length!)
   const pushStationVertices = (i: number) => {
     const p = spinePts[i];
     const rt = rightDir(spineYaws[i]);
-    const vCoord = spineDists[i] / 9;
+    const vCoord = spineDists[i] / Math.max(2.0, totalCrossLen);
+    const outerV = spineDists[i] / 4.2;
+    const outerUScale = totalCrossLen / 4.2;
     for (let j = 0; j < cols; j++) {
       const pt = profile[j];
       const ix = p.x + rt.x * pt.lat;
@@ -1114,7 +1109,7 @@ function buildQuarterPipeHalfpipe(
       const oy = p.y + pt.y + pt.outNy * wallThick;
       const oz = p.z + rt.z * (pt.lat + pt.outNx * wallThick);
       outerPos.push(ox, oy, oz);
-      outerUv.push(pt.u, vCoord);
+      outerUv.push(pt.u * outerUScale, outerV);
     }
   };
 
@@ -1453,8 +1448,13 @@ export function buildLevel(
     new THREE.MeshStandardMaterial({
       map: textures.getTrackTexture(definition.theme),
       bumpMap: textures.getTrackBumpTexture(definition.theme),
-      bumpScale: 0.035,
-      roughness: definition.theme === 'ice' ? 0.14 : definition.theme === 'waterpark' ? 0.24 : 0.56,
+      bumpScale: definition.theme === 'lego' ? 0.055 : 0.035,
+      roughness:
+        definition.theme === 'ice'
+          ? 0.14
+          : definition.theme === 'waterpark' || definition.theme === 'lego'
+            ? 0.24
+            : 0.56,
       metalness: definition.theme === 'space' ? 0.36 : 0.06,
     })
   );
@@ -1507,11 +1507,19 @@ export function buildLevel(
     })
   );
 
+  const themedPlatformTex =
+    definition.theme === 'lego' ||
+    definition.theme === 'rocket' ||
+    definition.theme === 'blocks' ||
+    definition.theme === 'space'
+      ? textures.getBridgeTexture(definition.theme)
+      : undefined;
   const platformMat = built.trackMaterial(
     new THREE.MeshStandardMaterial({
-      color: theme.platformColor,
-      roughness: 0.28,
-      metalness: 0.25,
+      color: themedPlatformTex ? 0xffffff : theme.platformColor,
+      map: themedPlatformTex,
+      roughness: definition.theme === 'lego' ? 0.24 : 0.28,
+      metalness: definition.theme === 'rocket' || definition.theme === 'space' ? 0.42 : 0.25,
     })
   );
 
@@ -1601,6 +1609,33 @@ export function buildLevel(
     underRibMat,
   ];
 
+  // Keep BoxGeometry top UVs 1:1 with world aspect ratio (perfect circular LEGO studs, square Minecraft pixels & pitch tiles!)
+  const scaleBoxTrackUVs = (
+    geo: THREE.BoxGeometry,
+    width: number,
+    length: number,
+    topVMultiplier = 1
+  ): THREE.BoxGeometry => {
+    const uv = geo.attributes.uv as THREE.BufferAttribute;
+    const topV = (length / Math.max(1.2, width)) * topVMultiplier;
+    const sideU = length / 4.2;
+    const capU = width / 4.2;
+    // +X (0..3) and -X (4..7) longitudinal sides
+    for (let i = 0; i < 8; i++) {
+      uv.setX(i, uv.getX(i) * sideU);
+    }
+    // +Y (8..11) top rolling face: keep U in [0..1] for side stripes/centerline, scale V for true 1:1 aspect!
+    for (let i = 8; i < 12; i++) {
+      uv.setY(i, uv.getY(i) * topV);
+    }
+    // +Z (16..19) and -Z (20..23) front/back caps
+    for (let i = 16; i < 24; i++) {
+      uv.setX(i, uv.getX(i) * capU);
+    }
+    uv.needsUpdate = true;
+    return geo;
+  };
+
   // Zero-Z-fighting deck builder: visual box uses exact length, physics box keeps tiny seam overlap
   const addDeckSlab = (
     cx: number,
@@ -1618,6 +1653,7 @@ export function buildLevel(
     const physOverlapLen = length + 0.14;
 
     const geo = built.trackGeometry(new THREE.BoxGeometry(width, thickness, visualLen));
+    scaleBoxTrackUVs(geo, width, visualLen, customMats?.[2] === checkerMat ? 2 : 1);
     const mesh = new THREE.Mesh(geo, customMats ?? deckMatSet);
     mesh.receiveShadow = true;
     mesh.castShadow = true;
@@ -1791,7 +1827,12 @@ export function buildLevel(
         const ribGeo = built.trackGeometry(
           new THREE.TorusGeometry(seg.width * 0.5 + 0.35, 0.22, 10, 26, Math.PI)
         );
-        const ribColors = [0x22d3ee, 0xa855f7, 0xfacc15, 0x38bdf8];
+        const ribColors =
+          definition.theme === 'rocket'
+            ? [0x38bdf8, 0xf97316]
+            : definition.theme === 'lego'
+              ? [0xef4444, 0xfacc15, 0x2563eb, 0x22c55e]
+              : [0x22d3ee, 0xa855f7, 0xfacc15, 0x38bdf8];
         const f = forwardDir(seg.startYaw);
         for (let ri = 0; ri < ribCount; ri++) {
           const frac = (ri + 0.5) / ribCount;
@@ -2015,6 +2056,7 @@ export function buildLevel(
       if (seg.movingPlatform) {
         const mp = seg.movingPlatform;
         const geo = built.trackGeometry(new THREE.BoxGeometry(mp.width, mp.thickness, mp.length));
+        scaleBoxTrackUVs(geo, mp.width, mp.length);
         const mesh = new THREE.Mesh(geo, platformMat);
         mesh.receiveShadow = true;
         mesh.castShadow = true;
@@ -2150,6 +2192,7 @@ export function buildLevel(
             ? 0.78
             : 0.3;
       const tileGeo = built.trackGeometry(new THREE.BoxGeometry(tileW, seg.thickness, tileLen));
+      scaleBoxTrackUVs(tileGeo, tileW, tileLen);
       const q = yawToQuat(seg.startYaw, 0);
 
       for (let ti = 0; ti < tileCount; ti++) {
@@ -2230,12 +2273,16 @@ export function buildLevel(
       const q = yawToQuat(seg.startYaw, 0);
 
       const plankGeo = built.trackGeometry(new THREE.BoxGeometry(seg.width, plankH, plankLen));
+      scaleBoxTrackUVs(plankGeo, seg.width, plankLen);
       const plankMat = built.trackMaterial(
         new THREE.MeshStandardMaterial({
-          map: textures.woodBridgeTexture,
-          color: 0xfde047,
-          roughness: 0.52,
-          metalness: 0.08,
+          map: textures.getBridgeTexture(definition.theme),
+          color:
+            definition.theme === 'grass' || definition.theme === 'waterpark'
+              ? 0xfde047
+              : 0xffffff,
+          roughness: definition.theme === 'lego' ? 0.24 : 0.52,
+          metalness: definition.theme === 'rocket' || definition.theme === 'space' ? 0.35 : 0.08,
         })
       );
       const plankMesh = new THREE.Mesh(plankGeo, plankMat);
@@ -2380,6 +2427,7 @@ export function buildLevel(
 
       // Glowing kinematic elevator platform bolted directly to sliding rail carriages on BOTH sides!
       const pGeo = built.trackGeometry(new THREE.BoxGeometry(el.width, seg.thickness, el.length));
+      scaleBoxTrackUVs(pGeo, el.width, el.length);
       const pMesh = new THREE.Mesh(pGeo, platformMat);
       const trimGeo = built.trackGeometry(new THREE.BoxGeometry(el.width + 0.22, 0.2, el.length + 0.22));
       const trimMat = built.trackMaterial(

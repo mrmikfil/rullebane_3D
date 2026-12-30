@@ -1265,23 +1265,33 @@ export class TextureGenerator {
           ctx.strokeStyle = 'rgba(0,0,0,0.16)';
           ctx.lineWidth = 2;
           ctx.strokeRect(col * cell + 1, row * cell + 1, cell - 2, cell - 2);
+          // Crisp molded glossy ABS circular LEGO stud (drop shadow + base bevel + cap + rim highlight)
           const cx = col * cell + 32;
           const cy = row * cell + 32;
-          ctx.fillStyle = 'rgba(0,0,0,0.28)';
+          ctx.fillStyle = 'rgba(0,0,0,0.32)';
           ctx.beginPath();
-          ctx.arc(cx + 4, cy + 5, 20, 0, Math.PI * 2);
+          ctx.arc(cx + 3.5, cy + 4.5, 20, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(0,0,0,0.22)';
+          ctx.beginPath();
+          ctx.arc(cx, cy, 20.5, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = base;
           ctx.beginPath();
-          ctx.arc(cx, cy, 20, 0, Math.PI * 2);
+          ctx.arc(cx, cy, 19.2, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = cap;
           ctx.beginPath();
-          ctx.arc(cx - 1, cy - 1, 16.5, 0, Math.PI * 2);
+          ctx.arc(cx - 0.8, cy - 0.8, 17, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = 'rgba(255,255,255,0.42)';
+          ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+          ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.arc(cx - 6, cy - 6, 7.5, 0, Math.PI * 2);
+          ctx.arc(cx - 0.8, cy - 0.8, 15.6, Math.PI * 0.95, Math.PI * 1.85);
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(255,255,255,0.52)';
+          ctx.beginPath();
+          ctx.arc(cx - 6.5, cy - 6.5, 6.2, 0, Math.PI * 2);
           ctx.fill();
         }
       }
