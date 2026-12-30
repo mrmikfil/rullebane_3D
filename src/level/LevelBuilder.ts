@@ -28,6 +28,7 @@ export interface ActiveCheckpoint {
   yaw: number;
   activated: boolean;
   ringMesh: THREE.Mesh;
+  apexMesh?: THREE.Mesh;
   beamMesh: THREE.Mesh;
 }
 
@@ -410,7 +411,10 @@ export class BuiltLevel {
     }
 
     for (const cp of this.checkpoints) {
-      cp.ringMesh.rotation.z = cp.activated ? time * 2.4 : time * 0.65;
+      if (cp.apexMesh) {
+        cp.apexMesh.rotation.y = cp.activated ? time * 3.2 : time * 1.1;
+        cp.apexMesh.position.y = 6.45 + Math.sin(time * (cp.activated ? 4.2 : 2.2) + cp.index) * 0.14;
+      }
     }
 
     if (this.finishBeacon) {
@@ -419,7 +423,7 @@ export class BuiltLevel {
     }
     if (this.finishStar) {
       this.finishStar.rotation.y = time * 2.2;
-      this.finishStar.position.y = 2.95 + Math.sin(time * 3.0) * 0.22;
+      this.finishStar.position.y = 4.05 + Math.sin(time * 3.0) * 0.22;
     }
   }
 
@@ -449,15 +453,17 @@ export class BuiltLevel {
       const along = dx * s.fwdX + dz * s.fwdZ;
       const lat = dx * s.rightX + dz * s.rightZ;
 
-      let target = 0;
-      if (Math.abs(along) <= s.halfLength + 0.6 && Math.abs(lat) <= s.halfWidth + 0.6 && Math.abs(dy) < 2.8) {
-        // Positive X pitch in YXZ pushes local -Z (forward, along > 0) DOWN!
-        target = Math.max(-s.maxAngle, Math.min(s.maxAngle, (along / s.halfLength) * s.maxAngle));
+      let accel: number;
+      if (Math.abs(along) <= s.halfLength + 0.55 && Math.abs(lat) <= s.halfWidth + 0.55 && Math.abs(dy) < 4.8) {
+        // Strong physical leverage torque so lingering on either end rapidly tips the plank to ±maxAngle!
+        const normPos = Math.max(-1, Math.min(1, along / s.halfLength));
+        const torque = normPos * (s.maxAngle > 0.6 ? 24 : s.maxAngle > 0.45 ? 19 : 13);
+        accel = torque - s.angVel * 2.4 - s.angle * 2.0;
+      } else {
+        // Smooth return spring when the ball is off the seesaw
+        accel = -s.angle * 5.0 - s.angVel * 2.8;
       }
 
-      const stiffness = target === 0 ? 7.5 : 14.0;
-      const damping = 4.6;
-      const accel = (target - s.angle) * stiffness - s.angVel * damping;
       s.angVel += accel * dt;
       s.angle += s.angVel * dt;
       if (s.angle > s.maxAngle) {
@@ -824,7 +830,7 @@ function buildQuarterPipeHalfpipe(
 ): void {
   const flatW = seg.width;
   const flatHalf = flatW * 0.5;
-  const R = 3.6; // True quarter-pipe radius — walls climb all the way up to 90° vertical!
+  const R = seg.halfpipeRadius ?? 3.1; // Variable true quarter-pipe radius — walls always climb to 90° vertical!
   const wallThick = 0.52;
   const arcSteps = 8; // 8 smooth steps per side -> 17 vertices across (0..arcSteps left, center, right)
 
@@ -918,7 +924,7 @@ function buildQuarterPipeHalfpipe(
       }
     }
   } else {
-    const steps = 10;
+    const steps = Math.max(10, Math.min(24, Math.round(seg.length / 3.2)));
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
       const p: Vec3 = {
@@ -1117,14 +1123,84 @@ function buildQuarterPipeHalfpipe(
 
     const lipGeo = built.trackGeometry(new THREE.BoxGeometry(wallThick + 0.16, 0.34, spanLen + 0.08));
     for (const s of [-1, 1]) {
-      const lipLat = s * (flatHalf + R + wallThick * 0.42);
+      // Flush outer rim coping (NO physics collider) so fast balls can launch cleanly UP and OVER the 90° rim!
+      const lipLat = s * (flatHalf + R + wallThick * 0.52);
       const lip = new THREE.Mesh(lipGeo, lipMat);
-      lip.position.set(midX + spanR.x * lipLat, midY + R + 0.06, midZ + spanR.z * lipLat);
+      lip.position.set(midX + spanR.x * lipLat, midY + R - 0.14, midZ + spanR.z * lipLat);
       lip.quaternion.copy(spanQ);
       built.group.add(lip);
     }
 
-    // Accurate Rapier static physics colliders per span (1 box for floor + 4 curved wall panels per side!)
+    // For straight non-gap halfpipes emit 1 continuous physics span (20x fewer colliders on long 60-unit ramps!)
+    const isStraightNoGap = seg.kind !== 'roller_halfpipe' && gaps.length === 0;
+    if (!isStraightNoGap) {
+      // Accurate Rapier static physics colliders per span (1 box for floor + 4 curved wall panels per side!)
+      const floorUp = new THREE.Vector3(0, 1, 0).applyQuaternion(spanQ);
+      const fc = new THREE.Vector3(midX, midY, midZ).addScaledVector(floorUp, -0.45);
+      physics.addStaticBox(
+        fc.x,
+        fc.y,
+        fc.z,
+        flatHalf + 0.22,
+        0.45,
+        spanLen * 0.5 + 0.18,
+        { x: spanQ.x, y: spanQ.y, z: spanQ.z, w: spanQ.w },
+        friction,
+        0.08
+      );
+
+      const wallHalfThick = 0.36;
+      for (const s of [-1, 1]) {
+        for (const band of wallBands) {
+          const thMid = (band.th0 + band.th1) * 0.5;
+          const halfDTheta = (band.th1 - band.th0) * 0.5;
+          const baseChordHalf = R * Math.sin(halfDTheta) + 0.16;
+          // Trim top rim panel slightly so there is zero invisible lip catching balls launching over the edge!
+          const chordHalf = band === wallBands[3] ? Math.max(0.18, baseChordHalf - 0.12) : baseChordHalf;
+          const latMid = s * (flatHalf + R * Math.sin(thMid));
+          const yMid = R * (1 - Math.cos(thMid));
+          const roll = s * thMid;
+          const q = new THREE.Quaternion().setFromEuler(
+            new THREE.Euler(spanPitch, spanYaw, roll, 'YXZ')
+          );
+          const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+          const wp = new THREE.Vector3(
+            midX + spanR.x * latMid,
+            midY + yMid,
+            midZ + spanR.z * latMid
+          ).addScaledVector(up, -wallHalfThick);
+          physics.addStaticBox(
+            wp.x,
+            wp.y,
+            wp.z,
+            chordHalf,
+            wallHalfThick,
+            spanLen * 0.5 + 0.18,
+            { x: q.x, y: q.y, z: q.z, w: q.w },
+            friction,
+            0.08
+          );
+        }
+      }
+    }
+  }
+
+  // Single continuous physics span for straight non-gap halfpipe / sloped_halfpipe
+  if (seg.kind !== 'roller_halfpipe' && gaps.length === 0) {
+    const pA = spinePts[0];
+    const pB = spinePts[spinePts.length - 1];
+    const midX = (pA.x + pB.x) * 0.5;
+    const midY = (pA.y + pB.y) * 0.5;
+    const midZ = (pA.z + pB.z) * 0.5;
+    const dx = pB.x - pA.x;
+    const dy = pB.y - pA.y;
+    const dz = pB.z - pA.z;
+    const hLen = Math.hypot(dx, dz) || 0.001;
+    const fullLen = Math.hypot(dx, dy, dz);
+    const spanYaw = seg.startYaw;
+    const spanPitch = Math.atan2(dy, hLen);
+    const spanQ = yawToQuat(spanYaw, spanPitch);
+    const spanR = rightDir(spanYaw);
     const floorUp = new THREE.Vector3(0, 1, 0).applyQuaternion(spanQ);
     const fc = new THREE.Vector3(midX, midY, midZ).addScaledVector(floorUp, -0.45);
     physics.addStaticBox(
@@ -1133,7 +1209,7 @@ function buildQuarterPipeHalfpipe(
       fc.z,
       flatHalf + 0.22,
       0.45,
-      spanLen * 0.5 + 0.18,
+      fullLen * 0.5 + 0.18,
       { x: spanQ.x, y: spanQ.y, z: spanQ.z, w: spanQ.w },
       friction,
       0.08
@@ -1144,7 +1220,8 @@ function buildQuarterPipeHalfpipe(
       for (const band of wallBands) {
         const thMid = (band.th0 + band.th1) * 0.5;
         const halfDTheta = (band.th1 - band.th0) * 0.5;
-        const chordHalf = R * Math.sin(halfDTheta) + 0.16;
+        const baseChordHalf = R * Math.sin(halfDTheta) + 0.16;
+        const chordHalf = band === wallBands[3] ? Math.max(0.18, baseChordHalf - 0.12) : baseChordHalf;
         const latMid = s * (flatHalf + R * Math.sin(thMid));
         const yMid = R * (1 - Math.cos(thMid));
         const roll = s * thMid;
@@ -1163,7 +1240,7 @@ function buildQuarterPipeHalfpipe(
           wp.z,
           chordHalf,
           wallHalfThick,
-          spanLen * 0.5 + 0.18,
+          fullLen * 0.5 + 0.18,
           { x: q.x, y: q.y, z: q.z, w: q.w },
           friction,
           0.08
@@ -1209,14 +1286,16 @@ function buildQuarterPipeHalfpipe(
     built.group.add(capMesh);
   }
 
-  // Festive overhead arches (rainbow arches on flat halfpipe, neon/gold rib arches on roller_halfpipe!)
+  // Festive overhead arches scaled dynamically to segment length!
   const archSpanR = flatHalf + R + wallThick * 0.4;
-  const archGeo = built.trackGeometry(new THREE.TorusGeometry(archSpanR, 0.24, 10, 28, Math.PI));
+  const archGeo = built.trackGeometry(new THREE.TorusGeometry(archSpanR, 0.22, 10, 28, Math.PI));
   const archColors = [0xf43f5e, 0xfacc15, 0x22d3ee];
+  const archCount = Math.max(3, Math.min(7, Math.floor(seg.length / 13)));
   if (seg.kind === 'halfpipe') {
     const f = forwardDir(seg.startYaw);
-    for (let ai = 0; ai < 3; ai++) {
-      const d = seg.length * (0.2 + ai * 0.3);
+    for (let ai = 0; ai < archCount; ai++) {
+      const frac = 0.12 + (0.76 * ai) / Math.max(1, archCount - 1);
+      const d = seg.length * frac;
       const archMat = built.trackMaterial(
         new THREE.MeshStandardMaterial({
           color: archColors[ai % archColors.length],
@@ -1231,9 +1310,8 @@ function buildQuarterPipeHalfpipe(
       built.group.add(arch);
     }
   } else if (seg.kind === 'roller_halfpipe') {
-    const ribFracs = [0.14, 0.38, 0.62, 0.86];
-    for (let ri = 0; ri < ribFracs.length; ri++) {
-      const rf = ribFracs[ri];
+    for (let ri = 0; ri < archCount; ri++) {
+      const rf = 0.12 + (0.76 * ri) / Math.max(1, archCount - 1);
       if (gaps.some((g) => rf >= g.tStart - 0.04 && rf <= g.tEnd + 0.04)) continue;
       const idx = Math.min(spinePts.length - 1, Math.round(rf * (spinePts.length - 1)));
       const sp = spinePts[idx];
@@ -1819,12 +1897,13 @@ export function buildLevel(
         }
       }
     } else if (seg.kind === 'crumble_bridge') {
-      // 4 crumbling tiles spanning a chasm -> landing deck!
+      // Dynamic count of crumbling tiles spanning the chasm -> landing deck!
       const f = forwardDir(seg.startYaw);
       const tileLen = 4.2;
       const tileGap = 0.55;
       const stride = tileLen + tileGap;
       const totalGap = seg.gapLength ?? stride * 4;
+      const tileCount = Math.max(3, Math.round(totalGap / stride));
       const tileW = Math.min(seg.width, 4.6);
       const shakeDur =
         definition.difficulty === 'easy'
@@ -1835,7 +1914,7 @@ export function buildLevel(
       const tileGeo = built.trackGeometry(new THREE.BoxGeometry(tileW, seg.thickness, tileLen));
       const q = yawToQuat(seg.startYaw, 0);
 
-      for (let ti = 0; ti < 4; ti++) {
+      for (let ti = 0; ti < tileCount; ti++) {
         const d = tileLen * 0.5 + ti * stride;
         const tx = seg.start.x + f.x * d;
         const ty = seg.start.y - seg.thickness * 0.5;
@@ -1899,10 +1978,13 @@ export function buildLevel(
         definition.difficulty === 'hard' ? 'none' : 'both'
       );
     } else if (seg.kind === 'seesaw_bridge') {
-      // Interactive physics-tilting seesaw plank balanced on a central axle!
+      // Interactive deep-tilting seesaw plank with real fall-through end gaps!
       const f = forwardDir(seg.startYaw);
       const r = rightDir(seg.startYaw);
-      const plankLen = Math.max(8, seg.length - 0.5);
+      const endGap = definition.difficulty === 'easy' ? 0.55 : definition.difficulty === 'medium' ? 0.95 : 1.2;
+      const plankLen = Math.max(7.2, seg.length - endGap * 2);
+      const seesawMaxAngle =
+        definition.difficulty === 'easy' ? 0.36 : definition.difficulty === 'medium' ? 0.56 : 0.68;
       const plankH = 0.7;
       const pivotX = seg.mid.x;
       const pivotY = seg.mid.y - plankH * 0.5;
@@ -1977,7 +2059,7 @@ export function buildLevel(
         halfLength: plankLen * 0.5,
         angle: 0,
         angVel: 0,
-        maxAngle: 0.28,
+        maxAngle: seesawMaxAngle,
         fwdX: f.x,
         fwdZ: f.z,
         rightX: r.x,
@@ -2346,109 +2428,79 @@ export function buildLevel(
     built.group.add(postsInst);
   }
 
-  // Checkpoints (twin pillars + spinning energy ring)
+  // Checkpoints (elegant open-bottom semicircular racing archways — ZERO floor clipping!)
   for (const cp of definition.checkpoints) {
     if (cp.index === 0) continue;
     const cpGroup = new THREE.Group();
     cpGroup.position.set(cp.position.x, cp.position.y - 1.2, cp.position.z);
     cpGroup.rotation.y = cp.yaw;
 
-    const padGeo = built.trackGeometry(new THREE.BoxGeometry(5.0, 0.14, 3.8));
+    const padGeo = built.trackGeometry(new THREE.BoxGeometry(5.0, 0.08, 3.8));
     const padMesh = new THREE.Mesh(padGeo, cpMat);
-    padMesh.position.y = 0.07;
+    padMesh.position.y = 0.04;
     padMesh.receiveShadow = true;
     cpGroup.add(padMesh);
 
-    const pillarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.34, 4.6, 12));
     const pillarMat = built.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.1 })
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.22, metalness: 0.12 })
     );
+    const mountMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.36, metalness: 0.62 })
+    );
+    const pillarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.34, 2.5, 12));
+    const plinthGeo = built.trackGeometry(new THREE.BoxGeometry(0.86, 0.28, 0.86));
+    const collarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.32, 0.3, 0.24, 12));
     const cpR = rightDir(cp.yaw);
-    const lp = new THREE.Mesh(pillarGeo, pillarMat);
-    lp.position.set(-3.15, 2.3, 0);
-    const rp = new THREE.Mesh(pillarGeo, pillarMat);
-    rp.position.set(3.15, 2.3, 0);
-    cpGroup.add(lp, rp);
 
-    // Solid colliders so the ball never clips through checkpoint pillars
     for (const s of [-1, 1]) {
+      const xPos = s * 3.15;
+      const plinth = new THREE.Mesh(plinthGeo, mountMat);
+      plinth.position.set(xPos, 0.14, 0);
+      const pillar = new THREE.Mesh(pillarGeo, pillarMat);
+      pillar.position.set(xPos, 1.25, 0);
+      const collar = new THREE.Mesh(collarGeo, mountMat);
+      collar.position.set(xPos, 2.5, 0);
+      cpGroup.add(plinth, pillar, collar);
+
+      // Solid colliders so the ball never clips through checkpoint pillars
       physics.addStaticCylinder(
-        cp.position.x + cpR.x * s * 3.15,
-        cp.position.y + 1.1,
-        cp.position.z + cpR.z * s * 3.15,
-        2.3,
+        cp.position.x + cpR.x * xPos,
+        cp.position.y + 0.05,
+        cp.position.z + cpR.z * xPos,
+        1.25,
         0.34,
         0.3,
         0.25
       );
     }
 
-    // Anchored gateway frame: top bridge crossbar + side mounting struts + bottom cradle (ZERO floating rings!)
-    const mountMat = built.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.38, metalness: 0.62 })
-    );
-    const topCrossbar = new THREE.Mesh(
-      built.trackGeometry(new THREE.BoxGeometry(6.9, 0.34, 0.52)),
-      pillarMat
-    );
-    topCrossbar.position.set(0, 4.72, 0);
-    const topCapL = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.68, 0.26, 0.68)), mountMat);
-    topCapL.position.set(-3.15, 4.95, 0);
-    const topCapR = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.68, 0.26, 0.68)), mountMat);
-    topCapR.position.set(3.15, 4.95, 0);
-    const topMount = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.62, 0.44, 0.48)), mountMat);
-    topMount.position.set(0, 4.92, 0);
-    const topNeck = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.32, 0.36, 0.32)), mountMat);
-    topNeck.position.set(0, 4.5, 0);
-    cpGroup.add(topCrossbar, topCapL, topCapR, topMount, topNeck);
+    // Outer white semicircular architectural arch springing cleanly from both pillars
+    const outerArchGeo = built.trackGeometry(new THREE.TorusGeometry(3.15, 0.24, 14, 36, Math.PI));
+    const outerArch = new THREE.Mesh(outerArchGeo, pillarMat);
+    outerArch.position.set(0, 2.5, 0);
+    cpGroup.add(outerArch);
 
-    // Side struts & collars physically bolting the outer ring onto BOTH pillars!
-    const sideStrutGeo = built.trackGeometry(new THREE.BoxGeometry(0.95, 0.26, 0.28));
-    const collarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.24, 0.24, 12));
-    collarGeo.rotateZ(Math.PI / 2);
-    for (const s of [-1, 1]) {
-      const strut = new THREE.Mesh(sideStrutGeo, mountMat);
-      strut.position.set(s * 2.75, 2.75, 0);
-      const collar = new THREE.Mesh(collarGeo, mountMat);
-      collar.position.set(s * 2.38, 2.75, 0);
-      cpGroup.add(strut, collar);
-    }
-
-    // Bottom pedestal cradle seating the outer ring solidly onto the pad
-    const bottomCradle = new THREE.Mesh(
-      built.trackGeometry(new THREE.BoxGeometry(0.92, 0.36, 0.48)),
-      mountMat
-    );
-    bottomCradle.position.set(0, 0.28, 0);
-    cpGroup.add(bottomCradle);
-
-    // Fixed outer frame ring anchored solidly to top/side/bottom mounts
-    const outerFrameGeo = built.trackGeometry(new THREE.TorusGeometry(2.38, 0.16, 12, 36));
-    const outerFrame = new THREE.Mesh(outerFrameGeo, mountMat);
-    outerFrame.position.set(0, 2.75, 0);
-    cpGroup.add(outerFrame);
-
-    // Inset spinning energy ring inside the bolted gateway frame (turns green on activation!)
-    const ringGeo = built.trackGeometry(new THREE.TorusGeometry(2.04, 0.18, 14, 36));
+    // Inner glowing LED archway (turns bright emerald green on activation — 100% open at floor!)
+    const ringGeo = built.trackGeometry(new THREE.TorusGeometry(2.76, 0.13, 12, 32, Math.PI));
     const ringMat = built.trackMaterial(
       new THREE.MeshStandardMaterial({
         color: 0x38bdf8,
         emissive: 0x0284c7,
-        emissiveIntensity: 0.65,
+        emissiveIntensity: 0.72,
         roughness: 0.2,
-        metalness: 0.5,
+        metalness: 0.45,
       })
     );
     const ringMesh = new THREE.Mesh(ringGeo, ringMat);
-    ringMesh.position.set(0, 2.75, 0);
-    // Small glowing energy beads on the inner ring so rotation is visibly unmistakable
-    const beadGeo = built.trackGeometry(new THREE.SphereGeometry(0.24, 10, 8));
-    for (const s of [-1, 1]) {
-      const bead = new THREE.Mesh(beadGeo, ringMat);
-      bead.position.set(s * 2.04, 0, 0);
-      ringMesh.add(bead);
-    }
+    ringMesh.position.set(0, 2.5, 0);
     cpGroup.add(ringMesh);
+
+    // Apex pedestal cap + hovering spinning diamond emblem (shares ringMat so it lights green too!)
+    const apexCap = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.68, 0.24, 0.52)), mountMat);
+    apexCap.position.set(0, 5.88, 0);
+    const apexMesh = new THREE.Mesh(built.trackGeometry(new THREE.OctahedronGeometry(0.45, 0)), ringMat);
+    apexMesh.position.set(0, 6.45, 0);
+    cpGroup.add(apexCap, apexMesh);
 
     const beamGeo = built.trackGeometry(new THREE.CylinderGeometry(0.32, 1.0, 14, 16, 1, true));
     const beamMat = built.trackMaterial(
@@ -2471,6 +2523,7 @@ export function buildLevel(
       yaw: cp.yaw,
       activated: false,
       ringMesh,
+      apexMesh,
       beamMesh,
     });
   }
@@ -2585,7 +2638,7 @@ export function buildLevel(
     })
   );
   const finStar = new THREE.Mesh(finGoalStarGeo, finGoalStarMat);
-  finStar.position.set(0, 2.95, 0);
+  finStar.position.set(0, 4.05, 0);
   fGroup.add(finStar);
   built.finishStar = finStar;
 
@@ -2605,31 +2658,19 @@ export function buildLevel(
   fGroup.add(beacon);
   built.finishBeacon = beacon;
 
-  // Fixed outer golden trophy ring anchored by 4 sturdy struts to the arch, towers, and floor!
-  const goalTrophyGeo = built.trackGeometry(new THREE.TorusGeometry(2.62, 0.22, 14, 38));
-  const goalRing = new THREE.Mesh(goalTrophyGeo, goldTrimMat);
-  goalRing.position.set(0, 3.15, 0);
-
-  const finSideStrutGeo = built.trackGeometry(new THREE.BoxGeometry(1.45, 0.3, 0.34));
+  // Grand Golden Open-Bottom Victory Archway framed cleanly between the twin towers (ZERO floor clipping!)
+  const corbelGeo = built.trackGeometry(new THREE.BoxGeometry(0.75, 0.42, 0.56));
   for (const s of [-1, 1]) {
-    const ss = new THREE.Mesh(finSideStrutGeo, goldTrimMat);
-    ss.position.set(s * 3.24, 3.15, 0);
-    fGroup.add(ss);
+    const corbel = new THREE.Mesh(corbelGeo, goldTrimMat);
+    corbel.position.set(s * 3.45, 2.65, 0);
+    fGroup.add(corbel);
   }
-  const finTopStrut = new THREE.Mesh(
-    built.trackGeometry(new THREE.BoxGeometry(0.36, 0.72, 0.36)),
+  const outerVictoryArch = new THREE.Mesh(
+    built.trackGeometry(new THREE.TorusGeometry(3.35, 0.22, 14, 36, Math.PI)),
     goldTrimMat
   );
-  finTopStrut.position.set(0, 5.95, 0);
-  const finBasePedestal = new THREE.Mesh(
-    built.trackGeometry(new THREE.BoxGeometry(1.15, 0.56, 0.56)),
-    goldTrimMat
-  );
-  finBasePedestal.position.set(0, 0.28, 0);
-  fGroup.add(finTopStrut, finBasePedestal);
+  outerVictoryArch.position.set(0, 2.65, 0);
 
-  // Spinning inner cyan energy ring inside the bolted golden frame
-  const innerRingGeo = built.trackGeometry(new THREE.TorusGeometry(2.12, 0.14, 12, 32));
   const innerRingMat = built.trackMaterial(
     new THREE.MeshStandardMaterial({
       color: 0x22d3ee,
@@ -2637,16 +2678,12 @@ export function buildLevel(
       emissiveIntensity: 0.72,
     })
   );
-  const innerRing = new THREE.Mesh(innerRingGeo, innerRingMat);
-  innerRing.position.set(0, 3.15, 0);
-  const innerBeadGeo = built.trackGeometry(new THREE.SphereGeometry(0.22, 10, 8));
-  for (const s of [-1, 1]) {
-    const b = new THREE.Mesh(innerBeadGeo, innerRingMat);
-    b.position.set(s * 2.12, 0, 0);
-    innerRing.add(b);
-  }
-  built.animatedProps.push({ obj: innerRing, baseY: 3.15, phase: 0, speed: 0, bobAmp: 0, spinZ: -1.35 });
-  fGroup.add(goalRing, innerRing);
+  const innerVictoryArch = new THREE.Mesh(
+    built.trackGeometry(new THREE.TorusGeometry(2.94, 0.13, 12, 32, Math.PI)),
+    innerRingMat
+  );
+  innerVictoryArch.position.set(0, 2.65, 0);
+  fGroup.add(outerVictoryArch, innerVictoryArch);
   built.group.add(fGroup);
 
   // Collectible stars (plus rare golden-rose Mega-Stars worth 5!)

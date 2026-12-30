@@ -22,10 +22,12 @@ describe('LevelGenerator', () => {
         for (let lvl = 1; lvl <= 7; lvl++) {
           const def = generateLevel({ difficulty: diff, levelNumber: lvl, theme });
 
-          expect(def.segments.length).toBeGreaterThanOrEqual(8);
+          expect(def.segments.length).toBeGreaterThanOrEqual(
+            diff === 'easy' ? 14 : diff === 'medium' ? 17 : 21
+          );
           expect(def.stars.length).toBeGreaterThanOrEqual(15);
           expect(def.stars.length).toBeLessThanOrEqual(30);
-          expect(def.checkpoints.length).toBeGreaterThanOrEqual(2);
+          expect(def.checkpoints.length).toBeGreaterThanOrEqual(3);
           expect(def.powerups.length).toBeGreaterThanOrEqual(1);
 
           expect(Number.isFinite(def.finishPosition.x)).toBe(true);
@@ -192,6 +194,12 @@ describe('LevelGenerator', () => {
     let stomperCount = 0;
     let megaStarCount = 0;
     let nonSplitSlowCount = 0;
+    let backToBackPairs = 0;
+    let minHpLen = Infinity;
+    let maxHpLen = -Infinity;
+    let minHpW = Infinity;
+    let maxHpW = -Infinity;
+    let minTurnW = Infinity;
     const openers = new Set<string>();
     for (let lvl = 1; lvl <= 25; lvl++) {
       const def = generateLevel({ difficulty: 'medium', levelNumber: lvl, theme: 'ice' });
@@ -199,7 +207,30 @@ describe('LevelGenerator', () => {
         openers.add(def.segments.slice(1, 4).map((s) => s.kind).join(','));
       }
       megaStarCount += def.stars.filter((s) => (s.value ?? 1) > 1).length;
-      for (const seg of def.segments) {
+      for (let i = 0; i < def.segments.length; i++) {
+        const seg = def.segments[i];
+        // Never allow 3 identical non-trivial segments in a row!
+        if (i >= 2 && seg.kind === def.segments[i - 1].kind && seg.kind === def.segments[i - 2].kind) {
+          throw new Error(`3-in-a-row ${seg.kind} found in level ${lvl}`);
+        }
+        if (i >= 1 && seg.kind === def.segments[i - 1].kind) {
+          backToBackPairs++;
+        }
+        if (seg.kind === 'halfpipe' || seg.kind === 'sloped_halfpipe' || seg.kind === 'roller_halfpipe') {
+          minHpLen = Math.min(minHpLen, seg.length);
+          maxHpLen = Math.max(maxHpLen, seg.length);
+          minHpW = Math.min(minHpW, seg.width);
+          maxHpW = Math.max(maxHpW, seg.width);
+        }
+        if (
+          seg.kind === 'curve' ||
+          seg.kind === 's_curve' ||
+          seg.kind === 'turn_90' ||
+          seg.kind === 'sharp_corner' ||
+          seg.kind === 'zigzag_chicane'
+        ) {
+          minTurnW = Math.min(minTurnW, seg.width);
+        }
         if (seg.kind === 'turn_90' || seg.kind === 'hairpin_180') bigTurnCount++;
         if (seg.kind === 'sharp_corner') sharpCount++;
         if (seg.kind === 'zigzag_chicane') zigzagCount++;
@@ -236,5 +267,10 @@ describe('LevelGenerator', () => {
     expect(stomperCount).toBeGreaterThan(0);
     expect(megaStarCount).toBeGreaterThan(0);
     expect(nonSplitSlowCount).toBeGreaterThan(0);
+    expect(maxHpLen - minHpLen).toBeGreaterThanOrEqual(25);
+    expect(maxHpW - minHpW).toBeGreaterThanOrEqual(1.2);
+    expect(minHpW).toBeLessThanOrEqual(3.5);
+    expect(minTurnW).toBeLessThanOrEqual(3.6);
+    expect(backToBackPairs).toBeGreaterThan(0);
   });
 });

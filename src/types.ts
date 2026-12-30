@@ -178,7 +178,9 @@ export interface SegmentData {
   /** Optional per-sample roll angle in radians (for sideways tilted/banked tracks) */
   sampleRolls?: number[];
   /** Style flavor for long curving rollercoaster halfpipes */
-  halfpipeStyle?: 'sweep' | 's_wave' | 'gap_slide';
+  halfpipeStyle?: 'sweep_down' | 'sweep_up' | 's_wave' | 'straight_drop' | 'gap_slide';
+  /** Optional circular 90-degree wall radius for halfpipes/ramps */
+  halfpipeRadius?: number;
   /** Normalized [tStart, tEnd] jumpable gap intervals along roller_halfpipe */
   halfpipeGaps?: Array<{ tStart: number; tEnd: number }>;
   /** Direction of turn for sharp_corner / zigzag_chicane chevron signs (+1 left, -1 right) */

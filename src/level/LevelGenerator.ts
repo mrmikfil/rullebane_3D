@@ -149,12 +149,30 @@ export function generateLevel(options: {
   const maxAllowedGap = difficulty === 'easy' ? maxJumpDist * 0.34 : difficulty === 'medium' ? maxJumpDist * 0.52 : maxJumpDist * 0.65;
 
   const baseWidth = difficulty === 'easy' ? 8.6 : difficulty === 'medium' ? 5.2 : 3.6;
+  const varyW = (base: number, minMul = 0.85, maxMul = 1.22): number =>
+    Math.max(
+      difficulty === 'easy' ? 5.2 : difficulty === 'medium' ? 3.2 : 2.3,
+      base * layoutRng.range(minMul, maxMul)
+    );
+  const varyTurnW = (base: number): number => {
+    const minW = difficulty === 'easy' ? 4.8 : difficulty === 'medium' ? 2.5 : 1.85;
+    const tight = difficulty !== 'easy' && layoutRng.chance(0.35);
+    const mul = tight ? layoutRng.range(0.56, 0.76) : layoutRng.range(0.68, 1.2);
+    return Math.max(minW, base * mul);
+  };
+  const pickHalfpipeRadius = (): number =>
+    difficulty === 'easy'
+      ? layoutRng.range(2.1, 2.95)
+      : difficulty === 'medium'
+        ? layoutRng.range(1.6, 2.4)
+        : layoutRng.range(1.35, 2.05);
+  // 50% longer levels with generous scaling across level numbers!
   const segmentCount =
     difficulty === 'easy'
-      ? 9 + Math.min(4, Math.floor(levelNumber / 3))
+      ? 14 + Math.min(6, Math.floor(levelNumber / 3))
       : difficulty === 'medium'
-        ? 11 + Math.min(5, Math.floor(levelNumber / 3))
-        : 14 + Math.min(6, Math.floor(levelNumber / 2));
+        ? 17 + Math.min(7, Math.floor(levelNumber / 3))
+        : 21 + Math.min(9, Math.floor(levelNumber / 2));
 
   const segments: SegmentData[] = [];
   const stars: StarData[] = [];
@@ -427,8 +445,9 @@ export function generateLevel(options: {
           ];
 
   const checkpointIndices = new Set<number>([
-    Math.floor(segmentCount * 0.36),
-    Math.floor(segmentCount * 0.7),
+    Math.floor(segmentCount * 0.26),
+    Math.floor(segmentCount * 0.52),
+    Math.floor(segmentCount * 0.77),
   ]);
 
   let prevKind: SegmentKind = 'start';
@@ -549,14 +568,34 @@ export function generateLevel(options: {
       segmentBag[j] = tmp;
     }
   };
+  const CHAINABLE_KINDS = new Set<SegmentKind>([
+    'seesaw_bridge',
+    'crumble_bridge',
+    'sharp_corner',
+    'gap',
+    'moving_platform_h',
+    'moving_platform_v',
+    'drop_fall',
+    'turn_90',
+    'narrow_beam',
+  ]);
   const drawNextSegmentKind = (): SegmentKind => {
+    // Allow deliberate 2-in-a-row repeats for exciting challenge combos (NEVER 3 in a row!)
+    if (
+      CHAINABLE_KINDS.has(prevKind) &&
+      prevKind !== prevPrevKind &&
+      layoutRng.chance(0.32) &&
+      (prevKind !== 'drop_fall' || cursor.y > -14)
+    ) {
+      return prevKind;
+    }
     if (segmentBag.length === 0) refillBag();
     for (let attempt = 0; attempt < segmentBag.length; attempt++) {
       const candidate = segmentBag[attempt];
       if (candidate === prevKind || candidate === prevPrevKind) continue;
       if (
         (candidate === 'ramp_up' || candidate === 'steep_hill_up' || candidate === 'curved_ramp_up' || candidate === 'elevator_lift') &&
-        cursor.y > 22
+        cursor.y > 26
       ) {
         continue;
       }
@@ -567,7 +606,7 @@ export function generateLevel(options: {
           candidate === 'drop_fall' ||
           candidate === 'stepped_drops' ||
           candidate === 'roller_halfpipe') &&
-        cursor.y < -18
+        cursor.y < -24
       ) {
         continue;
       }
@@ -588,9 +627,9 @@ export function generateLevel(options: {
   };
 
   const tryInsertSharpCorner = (preferredDir?: 1 | -1): boolean => {
-    const leadLen = 7.5;
-    const exitLen = 7.5;
-    const width = difficulty === 'easy' ? baseWidth : Math.max(3.4, baseWidth - 0.2);
+    const leadLen = layoutRng.range(5.5, 12.5);
+    const exitLen = layoutRng.range(5.5, 12.5);
+    const width = varyTurnW(baseWidth);
     const firstDir: 1 | -1 = preferredDir ?? (rng.chance(0.5) ? 1 : -1);
     for (const dir of [firstDir, (-firstDir) as 1 | -1]) {
       const fIn = forwardDir(yaw);
@@ -682,8 +721,8 @@ export function generateLevel(options: {
 
     let kind = drawNextSegmentKind();
 
-    // Keep overall vertical altitude comfortably bounded (wider multi-story range!)
-    if ((kind === 'ramp_up' || kind === 'steep_hill_up' || kind === 'curved_ramp_up' || kind === 'elevator_lift') && cursor.y > 22) {
+    // Keep overall vertical altitude comfortably bounded (wider multi-story range for longer levels!)
+    if ((kind === 'ramp_up' || kind === 'steep_hill_up' || kind === 'curved_ramp_up' || kind === 'elevator_lift') && cursor.y > 26) {
       kind = layoutRng.chance(0.5) ? 'curved_ramp_down' : 'stepped_drops';
     }
     if (
@@ -692,7 +731,7 @@ export function generateLevel(options: {
         kind === 'curved_ramp_down' ||
         kind === 'drop_fall' ||
         kind === 'stepped_drops') &&
-      cursor.y < -18
+      cursor.y < -24
     ) {
       kind = layoutRng.chance(0.5) ? 'elevator_lift' : 'curved_ramp_up';
     }
@@ -737,10 +776,10 @@ export function generateLevel(options: {
 
     if (kind === 'curved_ramp_up' || kind === 'curved_ramp_down') {
       const isUp = kind === 'curved_ramp_up';
-      const deltaY = isUp ? layoutRng.range(5.2, 7.6) : -layoutRng.range(5.4, 7.8);
-      const len = layoutRng.range(24, 28);
-      const turnMag = layoutRng.range(1.13, 1.83); // sweeping 65°..105° curved slope!
-      const width = baseWidth + 0.8;
+      const deltaY = isUp ? layoutRng.range(4.5, 9.2) : -layoutRng.range(4.8, 9.5);
+      const len = layoutRng.range(20, 40);
+      const turnMag = layoutRng.range(0.85, 2.0); // sweeping 49°..115° curved slope!
+      const width = varyTurnW(baseWidth + 0.6);
       const safeDelta = pickSafeTurnDelta(turnMag, len, width, 16, deltaY);
       if (safeDelta === null) {
         kind = isUp ? 'steep_hill_up' : 'steep_hill_down';
@@ -796,10 +835,11 @@ export function generateLevel(options: {
     }
 
     if (kind === 'stepped_drops') {
-      // 3 descending terrace decks with subtle alternating yaw twists!
+      // 2-4 descending terrace decks with subtle alternating yaw twists!
       const terraces: NonNullable<SegmentData['terraces']> = [];
-      const deckLen = 6.6;
-      const tWidth = Math.max(baseWidth + 0.8, 6.2);
+      const terraceCount = layoutRng.int(2, 4);
+      const deckLen = layoutRng.range(5.6, 8.2);
+      const tWidth = Math.max(varyW(baseWidth + 0.8, 0.9, 1.2), 5.6);
       const start = { ...cursor };
       let tx = start.x;
       let ty = start.y;
@@ -810,9 +850,9 @@ export function generateLevel(options: {
       const pendingStars: Vec3[] = [];
       let totalSpan = 0;
 
-      for (let ti = 0; ti < 3; ti++) {
-        const drop = layoutRng.range(2.8, 3.4);
-        const gap = layoutRng.range(2.2, 3.2);
+      for (let ti = 0; ti < terraceCount; ti++) {
+        const drop = layoutRng.range(2.6, 3.8);
+        const gap = layoutRng.range(2.0, 3.4);
         const f = forwardDir(tyaw);
         if (ti > 0) {
           tx += f.x * gap;
@@ -839,8 +879,8 @@ export function generateLevel(options: {
         tx += f.x * deckLen;
         tz += f.z * deckLen;
         totalSpan += deckLen + gap;
-        if (ti < 2) {
-          tyaw += twistDir * (ti === 0 ? 0.28 : -0.28);
+        if (ti < terraceCount - 1) {
+          tyaw += twistDir * (ti % 2 === 0 ? 0.28 : -0.28);
         }
       }
       const endPos: Vec3 = { x: tx, y: ty, z: tz };
@@ -885,13 +925,14 @@ export function generateLevel(options: {
     }
 
     if (kind === 'zigzag_chicane') {
-      const legLen = 8.4;
-      const width = baseWidth; // seamless width match with adjacent segments!
+      const legLen = layoutRng.range(6.5, 12.5);
+      const width = varyTurnW(baseWidth);
       const preferred: 1 | -1 = layoutRng.chance(0.5) ? 1 : -1;
+      const bendAngle = layoutRng.range(0.72, 1.04);
       let builtZig = false;
       for (const dir of [preferred, (-preferred) as 1 | -1]) {
         const yaw1 = yaw;
-        const yaw2 = yaw + dir * 0.92; // bold ~53° double kink with smooth chamfer fillets!
+        const yaw2 = yaw + dir * bendAngle; // varied ~41°..60° double kink with smooth chamfer fillets!
         const f1 = forwardDir(yaw1);
         const f2 = forwardDir(yaw2);
         const p0 = { ...cursor };
@@ -969,8 +1010,8 @@ export function generateLevel(options: {
 
     if (kind === 'turn_90' || kind === 'hairpin_180') {
       const is180 = kind === 'hairpin_180';
-      const len = is180 ? rng.range(36, 42) : rng.range(22, 26);
-      const width = baseWidth + (is180 ? 1.2 : 0.8);
+      const len = is180 ? layoutRng.range(28, 52) : layoutRng.range(16, 34);
+      const width = is180 ? varyTurnW(baseWidth + 0.9) : varyTurnW(baseWidth + 0.6);
       const safeDelta = pickSafeTurnDelta(is180 ? Math.PI : Math.PI / 2, len, width, is180 ? 20 : 14);
       if (safeDelta === null) {
         kind = 'straight';
@@ -988,11 +1029,13 @@ export function generateLevel(options: {
     }
 
     if (kind === 'curve') {
-      const safeDelta = pickSafeTurnDelta(rng.range(0.45, 0.78), 20, baseWidth + 1.0, 10);
+      const cLen = layoutRng.range(14, 36);
+      const cWidth = varyTurnW(baseWidth + 0.7);
+      const safeDelta = pickSafeTurnDelta(layoutRng.range(0.35, 1.05), cLen, cWidth, 12);
       if (safeDelta === null) {
         kind = 'straight';
       } else {
-        const seg = buildSegmentBase('curve', 20, baseWidth + 1.0, 0, safeDelta);
+        const seg = buildSegmentBase('curve', cLen, cWidth, 0, safeDelta);
         const starCount = rng.int(2, 3);
         for (let i = 1; i <= starCount; i++) {
           const idx = Math.min(
@@ -1009,13 +1052,13 @@ export function generateLevel(options: {
     }
 
     if (kind === 's_curve') {
-      // C1-smooth double-bend ribbon (starts & ends flush with startYaw!)
-      const len = rng.range(26, 32);
-      const steps = 18;
+      // C1-smooth double-bend ribbon (widely varied length, width & swing!)
+      const len = layoutRng.range(20, 46);
+      const steps = Math.max(18, Math.round(len / 1.5));
       const startYaw = yaw;
-      const seg = buildSegmentBase('s_curve', len, baseWidth + 0.4, 0, 0);
+      const seg = buildSegmentBase('s_curve', len, varyTurnW(baseWidth + 0.4), 0, 0);
       const firstDir = rng.chance(0.5) ? 1 : -1;
-      const swingAmp = rng.range(0.46, 0.68) * firstDir;
+      const swingAmp = layoutRng.range(0.38, 0.8) * firstDir;
       const stepLen = len / steps;
       const sSamples: Vec3[] = [{ ...seg.start }];
       let px = seg.start.x;
@@ -1043,10 +1086,10 @@ export function generateLevel(options: {
     } else if (kind === 'steep_hill_up' || kind === 'steep_hill_down') {
       // Dramatic rollercoaster climb / plunge with slope-aligned boost pads!
       const isUp = kind === 'steep_hill_up';
-      const delta = isUp ? rng.range(5.8, 7.6) : -rng.range(5.8, 7.8);
-      const len = rng.range(16, 20);
+      const delta = isUp ? layoutRng.range(5.0, 9.4) : -layoutRng.range(5.2, 9.6);
+      const len = layoutRng.range(14, 30);
       const pitch = Math.atan2(delta, len);
-      const seg = buildSegmentBase(kind, len, baseWidth + 0.8, delta, 0);
+      const seg = buildSegmentBase(kind, len, varyW(baseWidth + 0.7, 0.88, 1.2), delta, 0);
       seg.obstacles.push({
         id: `obs_${obsIdCounter++}`,
         kind: 'boost_pad',
@@ -1125,7 +1168,7 @@ export function generateLevel(options: {
       }
     } else if (kind === 'elevator_lift') {
       // Smooth vertical elevator shaft carrying the ball high up to the next deck!
-      const liftHeight = layoutRng.range(7.2, 10.2);
+      const liftHeight = layoutRng.range(6.2, 11.5);
       const entryLen = 4.5;
       const platLen = 6.2;
       const shaftGap = 0.6;
@@ -1159,60 +1202,105 @@ export function generateLevel(options: {
       addStar({ x: seg.start.x + fBefore.x * centerDist, y: seg.start.y + liftHeight * 0.55 + 1.2, z: seg.start.z + fBefore.z * centerDist });
       addStar({ x: seg.start.x + fBefore.x * (totalSpan - 3.2), y: seg.end.y + 1.3, z: seg.start.z + fBefore.z * (totalSpan - 3.2) });
     } else if (kind === 'roller_halfpipe') {
-      // Long sweeping 90° vertical rollercoaster halfpipe slide (3 styles: sweep, s_wave, gap_slide)!
+      // Narrow, ultra-long 90° vertical rollercoaster halfpipe chute (5 styles: sweep_down, sweep_up, s_wave, straight_drop, gap_slide)!
       const styleRoll = layoutRng.next();
-      const style: 'sweep' | 's_wave' | 'gap_slide' =
-        styleRoll < 0.34 ? 'sweep' : styleRoll < 0.67 ? 's_wave' : 'gap_slide';
-      const len =
-        style === 'sweep' ? layoutRng.range(36, 44) : layoutRng.range(38, 46);
-      const steps = 20;
-      const pipeWidth = Math.max(4.6, baseWidth * 0.72 + 1.4);
-      const preferredDir: 1 | -1 = layoutRng.chance(0.5) ? 1 : -1;
-      const rawDeltaY =
-        style === 's_wave'
-          ? -layoutRng.range(2.8, 5.2)
-          : -layoutRng.range(3.6, 6.6);
-      const deltaY = cursor.y < -10 ? -layoutRng.range(1.6, 2.8) : rawDeltaY;
+      let style: 'sweep_down' | 'sweep_up' | 's_wave' | 'straight_drop' | 'gap_slide' =
+        styleRoll < 0.24
+          ? 'sweep_down'
+          : styleRoll < 0.42
+            ? 'sweep_up'
+            : styleRoll < 0.62
+              ? 's_wave'
+              : styleRoll < 0.78
+                ? 'straight_drop'
+                : 'gap_slide';
+      if (style === 'sweep_up' && cursor.y > 16) style = 's_wave';
 
-      let chosen: { samples: Vec3[]; end: Vec3; endYaw: number; yawDelta: number } | null = null;
-      for (const dir of [preferredDir, (-preferredDir) as 1 | -1]) {
-        const samples: Vec3[] = [];
-        let yawDelta = 0;
-        if (style === 's_wave') {
-          const amp = layoutRng.range(3.8, 5.0) * dir;
-          const waveH = layoutRng.range(0.75, 1.05);
-          for (let i = 0; i <= steps; i++) {
-            const t = i / steps;
-            const along = len * t;
-            const lat = amp * Math.sin(t * Math.PI * 2) * Math.sin(t * Math.PI);
-            const yWave = Math.sin(t * Math.PI * 2) * waveH * Math.sin(t * Math.PI);
-            samples.push({
-              x: cursor.x + fBefore.x * along + rBefore.x * lat,
-              y: cursor.y + deltaY * t + yWave,
-              z: cursor.z + fBefore.z * along + rBefore.z * lat,
-            });
+      const baseLen =
+        style === 'straight_drop'
+          ? layoutRng.range(46, 78)
+          : style === 'gap_slide'
+            ? layoutRng.range(48, 82)
+            : layoutRng.range(46, 84);
+      const pipeWidth = layoutRng.range(1.8, Math.min(4.2, baseWidth * 0.56));
+      const pipeRadius = pickHalfpipeRadius();
+      const preferredDir: 1 | -1 = layoutRng.chance(0.5) ? 1 : -1;
+      const isUp = style === 'sweep_up' || (style === 's_wave' && cursor.y < 8 && layoutRng.chance(0.32));
+      const rawDeltaY =
+        style === 'straight_drop'
+          ? -layoutRng.range(6.0, 11.5)
+          : style === 'sweep_up'
+            ? layoutRng.range(3.8, 7.4)
+            : style === 's_wave'
+              ? isUp
+                ? layoutRng.range(1.8, 3.8)
+                : -layoutRng.range(3.0, 7.5)
+              : style === 'gap_slide'
+                ? -layoutRng.range(4.5, 9.0)
+                : -layoutRng.range(5.0, 11.0);
+      const deltaY = !isUp && cursor.y < -14 ? -layoutRng.range(1.8, 3.6) : rawDeltaY;
+
+      let chosen: { samples: Vec3[]; end: Vec3; endYaw: number; yawDelta: number; len: number; steps: number } | null = null;
+      const candidateLens = [baseLen, baseLen * 0.65];
+      outerLoop: for (const tryLen of candidateLens) {
+        const steps = Math.min(30, Math.max(20, Math.round(tryLen / 2.6)));
+        for (const dir of [preferredDir, (-preferredDir) as 1 | -1]) {
+          const samples: Vec3[] = [];
+          let yawDelta = 0;
+          if (style === 'straight_drop') {
+            const waveH = layoutRng.range(0.45, 1.15);
+            for (let i = 0; i <= steps; i++) {
+              const t = i / steps;
+              const along = tryLen * t;
+              const yWave = Math.sin(t * Math.PI * 3) * waveH * Math.sin(t * Math.PI);
+              samples.push({
+                x: cursor.x + fBefore.x * along,
+                y: cursor.y + deltaY * t + yWave,
+                z: cursor.z + fBefore.z * along,
+              });
+            }
+            yawDelta = 0;
+          } else if (style === 's_wave') {
+            const amp = layoutRng.range(4.2, 7.5) * dir;
+            const sCycles = layoutRng.chance(0.5) ? 1.0 : 1.5;
+            const waveH = layoutRng.range(0.85, 1.45);
+            for (let i = 0; i <= steps; i++) {
+              const t = i / steps;
+              const along = tryLen * t;
+              const lat = amp * Math.sin(t * Math.PI * 2 * sCycles) * Math.sin(t * Math.PI);
+              const yWave = Math.sin(t * Math.PI * 2 * sCycles) * waveH * Math.sin(t * Math.PI);
+              samples.push({
+                x: cursor.x + fBefore.x * along + rBefore.x * lat,
+                y: cursor.y + deltaY * t + yWave,
+                z: cursor.z + fBefore.z * along + rBefore.z * lat,
+              });
+            }
+            yawDelta = 0;
+          } else {
+            yawDelta =
+              style === 'sweep_down'
+                ? dir * layoutRng.range(Math.PI * 0.36, Math.PI * 0.75)
+                : style === 'sweep_up'
+                  ? dir * layoutRng.range(Math.PI * 0.3, Math.PI * 0.58)
+                  : dir * layoutRng.range(Math.PI * 0.25, Math.PI * 0.52);
+            const arc = buildArcSamples(cursor, yaw, yawDelta, tryLen, steps, deltaY);
+            samples.push(...arc.samples);
           }
-          yawDelta = 0;
-        } else {
-          yawDelta =
-            style === 'sweep'
-              ? dir * layoutRng.range(Math.PI * 0.5, Math.PI * 0.72)
-              : dir * layoutRng.range(Math.PI * 0.3, Math.PI * 0.52);
-          const arc = buildArcSamples(cursor, yaw, yawDelta, len, steps, deltaY);
-          samples.push(...arc.samples);
-        }
-        const candEnd = samples[samples.length - 1];
-        const candEndYaw = yaw + yawDelta;
-        if (
-          !hasSpatialOverlap(samples, pipeWidth + 7.2, segments, 1) &&
-          isForwardClear(candEnd, candEndYaw, 14, pipeWidth + 2, segments, 1)
-        ) {
-          chosen = { samples, end: candEnd, endYaw: candEndYaw, yawDelta };
-          break;
+          const candEnd = samples[samples.length - 1];
+          const candEndYaw = yaw + yawDelta;
+          if (
+            !hasSpatialOverlap(samples, pipeWidth + pipeRadius * 2, segments, 1) &&
+            isForwardClear(candEnd, candEndYaw, 14, pipeWidth + 2, segments, 1)
+          ) {
+            chosen = { samples, end: candEnd, endYaw: candEndYaw, yawDelta, len: tryLen, steps };
+            break outerLoop;
+          }
         }
       }
 
       if (chosen) {
+        const len = chosen.len;
+        const steps = chosen.steps;
         const start = { ...cursor };
         const startYaw = yaw;
         const end = chosen.end;
@@ -1231,57 +1319,69 @@ export function generateLevel(options: {
           guardrails: 'none',
           elevationDelta: deltaY,
           halfpipeStyle: style,
+          halfpipeRadius: pipeRadius,
           samples: chosen.samples,
           obstacles: [],
           mid: { ...mid },
-          boundingRadius: len * 0.55 + pipeWidth,
+          boundingRadius: len * 0.55 + pipeWidth + pipeRadius,
         };
+
+        const placeSlopeBoostAt = (frac: number, spd: number) => {
+          const sIdx = Math.min(steps - 1, Math.max(1, Math.round(frac * steps)));
+          const pA = chosen!.samples[sIdx - 1];
+          const pB = chosen!.samples[sIdx + 1];
+          const pM = chosen!.samples[sIdx];
+          const dx = pB.x - pA.x;
+          const dy = pB.y - pA.y;
+          const dz = pB.z - pA.z;
+          const hDist = Math.hypot(dx, dz) || 1;
+          seg.obstacles.push({
+            id: `obs_${obsIdCounter++}`,
+            kind: 'boost_pad',
+            position: { x: pM.x, y: pM.y, z: pM.z },
+            yaw: Math.atan2(-dx, -dz),
+            pitch: Math.atan2(dy, hDist),
+            width: Math.min(3.2, Math.max(1.8, pipeWidth * 0.85)),
+            speed: spd,
+            phase: 0,
+            range: 0,
+          });
+        };
+
+        if (isUp) {
+          placeSlopeBoostAt(0.14, 24);
+          if (len > 42) placeSlopeBoostAt(0.54, 23.5);
+        } else if (style === 'straight_drop') {
+          placeSlopeBoostAt(0.1, 23);
+        }
 
         if (style === 'gap_slide') {
           const maxGap = Math.min(
-            maxAllowedGap * 0.75,
+            maxAllowedGap * 0.72,
             difficulty === 'easy' ? 3.0 : difficulty === 'medium' ? 4.0 : 4.8
           );
-          const gapFrac = Math.min(0.14, maxGap / len);
+          const gapFrac = Math.min(0.12, maxGap / len);
           const gapCenters =
             difficulty === 'easy'
               ? [0.5]
               : difficulty === 'medium'
-                ? layoutRng.chance(0.55)
-                  ? [0.34, 0.68]
-                  : [0.5]
-                : [0.33, 0.67];
+                ? [0.34, 0.68]
+                : len > 62
+                  ? [0.26, 0.52, 0.78]
+                  : [0.33, 0.67];
           seg.halfpipeGaps = gapCenters.map((c) => ({
-            tStart: Math.max(0.18, c - gapFrac * 0.5),
-            tEnd: Math.min(0.84, c + gapFrac * 0.5),
+            tStart: Math.max(0.16, c - gapFrac * 0.5),
+            tEnd: Math.min(0.86, c + gapFrac * 0.5),
           }));
 
           // Place slope-matched boost pad before each gap launch lip + arcing star/Mega-Star!
           for (let gi = 0; gi < seg.halfpipeGaps.length; gi++) {
             const g = seg.halfpipeGaps[gi];
-            const launchT = Math.max(0.08, g.tStart - 3.2 / len);
-            const sIdx = Math.min(steps - 1, Math.max(1, Math.round(launchT * steps)));
-            const pA = chosen.samples[sIdx - 1];
-            const pB = chosen.samples[sIdx + 1];
-            const pM = chosen.samples[sIdx];
-            const dx = pB.x - pA.x;
-            const dy = pB.y - pA.y;
-            const dz = pB.z - pA.z;
-            const hDist = Math.hypot(dx, dz) || 1;
-            const localYaw = Math.atan2(-dx, -dz);
-            const localPitch = Math.atan2(dy, hDist);
-            seg.obstacles.push({
-              id: `obs_${obsIdCounter++}`,
-              kind: 'boost_pad',
-              position: { x: pM.x, y: pM.y, z: pM.z },
-              yaw: localYaw,
-              pitch: localPitch,
-              width: Math.min(3.4, pipeWidth * 0.62),
-              speed: difficulty === 'easy' ? 21 : difficulty === 'medium' ? 23.5 : 25.5,
-              phase: 0,
-              range: 0,
-            });
-
+            const launchT = Math.max(0.06, g.tStart - 3.6 / len);
+            placeSlopeBoostAt(
+              launchT,
+              difficulty === 'easy' ? 21 : difficulty === 'medium' ? 23.5 : 25.5
+            );
             const gMidT = (g.tStart + g.tEnd) * 0.5;
             const gIdx = Math.min(steps - 1, Math.max(1, Math.round(gMidT * steps)));
             const gp = chosen.samples[gIdx];
@@ -1292,8 +1392,11 @@ export function generateLevel(options: {
           }
         }
 
-        // Guiding stars sweeping smoothly through the rollercoaster (including exciting banked wall lines!)
-        const sampleFracs = style === 'gap_slide' ? [0.16, 0.52, 0.86] : [0.2, 0.4, 0.6, 0.8];
+        // Guiding stars sweeping smoothly through the long rollercoaster chute!
+        const sampleFracs =
+          style === 'gap_slide'
+            ? [0.14, 0.88]
+            : [0.18, 0.38, 0.58, 0.78];
         for (let si = 0; si < sampleFracs.length; si++) {
           const frac = sampleFracs[si];
           if (seg.halfpipeGaps?.some((g) => frac >= g.tStart - 0.04 && frac <= g.tEnd + 0.04)) {
@@ -1306,20 +1409,20 @@ export function generateLevel(options: {
           const tYaw = Math.atan2(-(pNext.x - pPrev.x), -(pNext.z - pPrev.z));
           const rt = rightDir(tYaw);
           const outerSign =
-            style === 'sweep'
+            style === 'sweep_down' || style === 'sweep_up'
               ? chosen.yawDelta > 0
                 ? 1
                 : -1
               : si % 2 === 0
                 ? 1
                 : -1;
-          const bankLat = outerSign * (pipeWidth * 0.48 + 1.15);
-          const bankY = style === 'gap_slide' ? 1.25 : si % 2 === 1 ? 2.15 : 1.25;
+          const bankLat = style === 'gap_slide' || style === 'straight_drop' ? 0 : outerSign * (pipeWidth * 0.36 + pipeRadius * 0.48);
+          const bankY = style === 'gap_slide' ? 1.25 : si % 2 === 1 ? Math.min(1.85, 0.95 + pipeRadius * 0.42) : 1.2;
           addStar(
             {
-              x: pt.x + rt.x * (style === 'gap_slide' ? 0 : bankLat * 0.65),
+              x: pt.x + rt.x * bankLat,
               y: pt.y + bankY,
-              z: pt.z + rt.z * (style === 'gap_slide' ? 0 : bankLat * 0.65),
+              z: pt.z + rt.z * bankLat,
             },
             style !== 'gap_slide' && si === 1 && megaStarsPlaced < 2 ? (megaStarsPlaced++, 5) : undefined
           );
@@ -1330,44 +1433,80 @@ export function generateLevel(options: {
         yaw = endYaw;
         totalLength += len;
       } else {
-        // Safe fallback when surrounded: compact straight sloped 90° halfpipe!
-        const deltaY = cursor.y < -8 ? layoutRng.range(3.0, 4.5) : -layoutRng.range(3.8, 5.8);
-        const fLen = layoutRng.range(18, 24);
-        const seg = buildSegmentBase('sloped_halfpipe', fLen, baseWidth + 2.4, deltaY, 0);
+        // Safe fallback when surrounded: long narrow straight sloped 90° halfpipe!
+        const fbIsUp = cursor.y < -8;
+        const deltaY = fbIsUp ? layoutRng.range(3.6, 5.8) : -layoutRng.range(4.2, 7.6);
+        const fLen = layoutRng.range(24, 36);
+        const seg = buildSegmentBase('sloped_halfpipe', fLen, pipeWidth, deltaY, 0);
+        seg.halfpipeRadius = pipeRadius;
+        if (fbIsUp) {
+          seg.obstacles.push({
+            id: `obs_${obsIdCounter++}`,
+            kind: 'boost_pad',
+            position: { x: seg.start.x + fBefore.x * 3.0, y: seg.start.y + (deltaY * 3.0) / fLen, z: seg.start.z + fBefore.z * 3.0 },
+            yaw: seg.startYaw,
+            pitch: Math.atan2(deltaY, fLen),
+            width: Math.min(3.2, Math.max(1.8, pipeWidth * 0.85)),
+            speed: 24,
+            phase: 0,
+            range: 0,
+          });
+        }
         addStar({ x: seg.mid.x, y: seg.mid.y + 1.3, z: seg.mid.z });
       }
     } else if (kind === 'sloped_halfpipe') {
-      // Sweeping curved U-shaped 90° skateboard bowl ramp sloping downhill or uphill!
-      const isUp = cursor.y < 14 && layoutRng.chance(0.45);
-      const deltaY = isUp ? layoutRng.range(2.8, 4.8) : -layoutRng.range(3.6, 6.8);
-      const len = layoutRng.range(18, 26);
-      const seg = buildSegmentBase('sloped_halfpipe', len, baseWidth + 2.4, deltaY, 0);
+      // Narrower, MUCH longer straight 90° skateboard ramp sloping uphill or downhill!
+      const isUp = cursor.y < 14 && layoutRng.chance(0.42);
+      const rawDeltaY = isUp ? layoutRng.range(3.8, 7.8) : -layoutRng.range(4.2, 11.0);
+      const deltaY = !isUp && cursor.y < -14 ? -layoutRng.range(2.2, 4.2) : rawDeltaY;
+      const len = layoutRng.range(30, 62);
+      const hpWidth = layoutRng.range(1.8, Math.min(4.4, baseWidth * 0.58));
+      const seg = buildSegmentBase('sloped_halfpipe', len, hpWidth, deltaY, 0);
+      seg.halfpipeRadius = pickHalfpipeRadius();
+      const pitch = Math.atan2(deltaY, len);
       if (isUp) {
-        const pitch = Math.atan2(deltaY, len);
+        for (const bf of len > 42 ? [0.12, 0.52] : [0.14]) {
+          seg.obstacles.push({
+            id: `obs_${obsIdCounter++}`,
+            kind: 'boost_pad',
+            position: {
+              x: seg.start.x + fBefore.x * (len * bf),
+              y: seg.start.y + deltaY * bf,
+              z: seg.start.z + fBefore.z * (len * bf),
+            },
+            yaw: seg.startYaw,
+            pitch,
+            width: Math.min(3.2, Math.max(1.8, seg.width * 0.85)),
+            speed: 24.5,
+            phase: 0,
+            range: 0,
+          });
+        }
+      } else if (len > 40 && layoutRng.chance(0.65)) {
         seg.obstacles.push({
           id: `obs_${obsIdCounter++}`,
           kind: 'boost_pad',
           position: {
-            x: seg.start.x + fBefore.x * 2.8,
-            y: seg.start.y + (deltaY * 2.8) / len,
-            z: seg.start.z + fBefore.z * 2.8,
+            x: seg.start.x + fBefore.x * (len * 0.45),
+            y: seg.start.y + deltaY * 0.45,
+            z: seg.start.z + fBefore.z * (len * 0.45),
           },
           yaw: seg.startYaw,
           pitch,
-          width: Math.min(3.5, seg.width * 0.5),
-          speed: 24,
+          width: Math.min(3.2, Math.max(1.8, seg.width * 0.85)),
+          speed: 23,
           phase: 0,
           range: 0,
         });
       }
       const wallSide = layoutRng.chance(0.5) ? 1 : -1;
-      for (const frac of [0.28, 0.55, 0.8]) {
-        const highWall = frac === 0.55;
-        const lat = highWall ? wallSide * (seg.width * 0.42) : -wallSide * (frac === 0.8 ? seg.width * 0.25 : 0);
+      for (const frac of [0.22, 0.48, 0.72, 0.88]) {
+        const highWall = frac === 0.48;
+        const lat = highWall ? wallSide * (seg.width * 0.36 + seg.halfpipeRadius * 0.45) : -wallSide * (frac === 0.72 ? seg.width * 0.28 : 0);
         addStar(
           {
             x: seg.start.x + fBefore.x * (len * frac) + rBefore.x * lat,
-            y: seg.start.y + deltaY * frac + (highWall ? 2.15 : 1.25),
+            y: seg.start.y + deltaY * frac + (highWall ? Math.min(1.85, 0.95 + seg.halfpipeRadius * 0.42) : 1.2),
             z: seg.start.z + fBefore.z * (len * frac) + rBefore.z * lat,
           },
           highWall && megaStarsPlaced < 2 ? (megaStarsPlaced++, 5) : undefined
@@ -1402,10 +1541,15 @@ export function generateLevel(options: {
         }, ti === 1 && megaStarsPlaced < 2 ? (megaStarsPlaced++, 5) : undefined);
       }
     } else if (kind === 'narrow_beam') {
-      // Narrow tapered choke-point with open edges — careful steering required!
-      const len = rng.range(18, 22);
+      // Narrow tapered choke-point with open edges — widely varied length & tightness!
+      const len = layoutRng.range(14, 32);
       const steps = 12;
-      const narrowW = difficulty === 'easy' ? 3.6 : difficulty === 'medium' ? 2.1 : 1.55;
+      const narrowW =
+        difficulty === 'easy'
+          ? layoutRng.range(3.0, 4.4)
+          : difficulty === 'medium'
+            ? layoutRng.range(1.85, 2.65)
+            : layoutRng.range(1.45, 2.0);
       const seg = buildSegmentBase('narrow_beam', len, baseWidth, 0, 0);
       seg.guardrails = 'none';
       const nSamples: Vec3[] = [];
@@ -1435,9 +1579,9 @@ export function generateLevel(options: {
       }
     } else if (kind === 'tilted_deck') {
       // Sideways banked / tilted track — compensate against gravity so you don't slide off!
-      const len = rng.range(22, 28);
+      const len = layoutRng.range(18, 40);
       const steps = 14;
-      const seg = buildSegmentBase('tilted_deck', len, baseWidth + 0.6, 0, 0);
+      const seg = buildSegmentBase('tilted_deck', len, varyW(baseWidth + 0.6, 0.88, 1.2), 0, 0);
       const tiltDir = rng.chance(0.5) ? 1 : -1;
       const tiltAmp = difficulty === 'easy' ? 0.16 : difficulty === 'medium' ? 0.27 : 0.34;
       seg.guardrails = difficulty === 'easy' ? (tiltDir > 0 ? 'left' : 'right') : 'none';
@@ -1475,15 +1619,16 @@ export function generateLevel(options: {
         });
       }
     } else if (kind === 'crumble_bridge') {
-      // 4 crumbling falling tiles spanning a gap — keep rolling so you don't drop!
+      // 3-6 crumbling falling tiles spanning a gap — keep rolling so you don't drop!
+      const tileCount = layoutRng.int(3, 6);
       const tileLen = 4.2;
       const tileGap = 0.55;
       const stride = tileLen + tileGap;
-      const totalGap = stride * 4;
-      const landingLen = 8.5;
+      const totalGap = stride * tileCount;
+      const landingLen = layoutRng.range(7.5, 11.5);
       const seg = buildSegmentBase('crumble_bridge', landingLen, Math.max(baseWidth, 5.2), 0, 0, totalGap);
       seg.guardrails = 'none';
-      for (let ci = 0; ci < 3; ci++) {
+      for (let ci = 0; ci < Math.max(2, tileCount - 1); ci++) {
         const d = tileLen * 0.5 + ci * stride + 0.5;
         addStar({
           x: seg.start.x + fBefore.x * d,
@@ -1493,8 +1638,13 @@ export function generateLevel(options: {
       }
     } else if (kind === 'seesaw_bridge') {
       // Interactive physics-tilting seesaw plank balanced on a central axle!
-      const len = 14;
-      const width = difficulty === 'easy' ? 6.6 : difficulty === 'medium' ? 4.4 : 3.2;
+      const len = layoutRng.range(12, 19);
+      const width =
+        difficulty === 'easy'
+          ? layoutRng.range(5.6, 7.6)
+          : difficulty === 'medium'
+            ? layoutRng.range(3.8, 5.2)
+            : layoutRng.range(2.8, 3.8);
       const seg = buildSegmentBase('seesaw_bridge', len, width, 0, 0);
       seg.guardrails = 'none';
       for (const frac of [0.25, 0.58]) {
@@ -1513,9 +1663,10 @@ export function generateLevel(options: {
         megaStarsPlaced < 2 ? (megaStarsPlaced++, 5) : undefined
       );
     } else if (kind === 'gauntlet') {
-      // Exciting corridor with 3 INDEPENDENTLY SHUFFLED moving obstacles!
-      const len = layoutRng.range(24, 28);
-      const width = difficulty === 'easy' ? Math.max(baseWidth, 9.2) : baseWidth + 1.2;
+      // Exciting corridor with 2-4 INDEPENDENTLY SHUFFLED moving obstacles scaled to length!
+      const len = layoutRng.range(20, 40);
+      const obsCount = len > 31 ? 4 : len < 24 ? 2 : 3;
+      const width = difficulty === 'easy' ? Math.max(varyW(baseWidth, 0.9, 1.15), 8.6) : varyW(baseWidth + 1.2, 0.9, 1.22);
       const seg = buildSegmentBase('gauntlet', len, width, 0, 0);
       const speedMul = difficulty === 'easy' ? 0.62 : difficulty === 'medium' ? 1.05 : 1.48;
       const obsPool: Array<'pendulum' | 'stomper' | 'sliding_gate' | 'pusher_wall' | 'sweeper' | 'tall_spinner' | 'wind_fan'> =
@@ -1528,8 +1679,8 @@ export function generateLevel(options: {
         obsPool[i] = obsPool[j];
         obsPool[j] = tmp;
       }
-      for (let oi = 0; oi < 3; oi++) {
-        const d = len * (0.22 + oi * 0.28);
+      for (let oi = 0; oi < obsCount; oi++) {
+        const d = len * (0.18 + (0.64 * oi) / Math.max(1, obsCount - 1));
         const okind = obsPool[oi];
         seg.obstacles.push({
           id: `obs_${obsIdCounter++}`,
@@ -1592,10 +1743,10 @@ export function generateLevel(options: {
       addStar({ x: seg.start.x + fBefore.x * (len * 0.36), y: seg.start.y + 1.2, z: seg.start.z + fBefore.z * (len * 0.36) });
       addStar({ x: seg.start.x + fBefore.x * (len * 0.64), y: seg.start.y + 1.2, z: seg.start.z + fBefore.z * (len * 0.64) });
     } else if (kind === 'ramp_up' || kind === 'ramp_down') {
-      const delta = kind === 'ramp_up' ? rng.range(2.6, 4.2) : -rng.range(2.4, 4.0);
-      const len = rng.range(14, 18);
+      const delta = kind === 'ramp_up' ? layoutRng.range(2.2, 5.8) : -layoutRng.range(2.2, 6.2);
+      const len = layoutRng.range(12, 30);
       const pitch = Math.atan2(delta, len);
-      const seg = buildSegmentBase(kind, len, baseWidth + 0.4, delta, 0);
+      const seg = buildSegmentBase(kind, len, varyW(baseWidth + 0.4, 0.88, 1.2), delta, 0);
       if (kind === 'ramp_down' && rng.chance(0.65)) {
         seg.obstacles.push({
           id: `obs_${obsIdCounter++}`,
@@ -1619,8 +1770,13 @@ export function generateLevel(options: {
         z: seg.mid.z,
       });
     } else if (kind === 'bridge') {
-      const width = difficulty === 'easy' ? 5.6 : difficulty === 'medium' ? 3.1 : 2.15;
-      const len = rng.range(13, 18);
+      const width =
+        difficulty === 'easy'
+          ? layoutRng.range(4.8, 6.4)
+          : difficulty === 'medium'
+            ? layoutRng.range(2.6, 3.8)
+            : layoutRng.range(1.9, 2.65);
+      const len = layoutRng.range(11, 28);
       const seg = buildSegmentBase('bridge', len, width, 0, 0);
       if (difficulty !== 'easy' && rng.chance(0.45)) {
         tryAddSlowZone(
@@ -1715,9 +1871,11 @@ export function generateLevel(options: {
         z: seg.start.z + fBefore.z * centerDist,
       });
     } else if (kind === 'halfpipe') {
-      const len = rng.range(16, 20);
-      const seg = buildSegmentBase('halfpipe', len, baseWidth + 2.2, 0, 0);
-      if (rng.chance(0.7)) {
+      const len = layoutRng.range(28, 56);
+      const hpWidth = layoutRng.range(2.0, Math.min(4.6, baseWidth * 0.62));
+      const seg = buildSegmentBase('halfpipe', len, hpWidth, 0, 0);
+      seg.halfpipeRadius = pickHalfpipeRadius();
+      if (hpWidth >= 3.0 && rng.chance(0.55)) {
         const lat = (rng.chance(0.5) ? 1 : -1) * (seg.width * 0.14);
         tryAddSlowZone(
           seg,
@@ -1739,23 +1897,24 @@ export function generateLevel(options: {
             },
           ],
           seg.startYaw,
-          Math.min(seg.width * 0.52, 4.4),
-          4.0
+          Math.min(seg.width * 0.52, 3.6),
+          3.8
         );
       }
-      for (let i = 1; i <= 3; i++) {
-        const d = (len / 4) * i;
-        const sideOffset = (i === 2 ? -1 : 1) * 1.1;
+      const sCount = len > 42 ? 5 : 4;
+      for (let i = 1; i <= sCount; i++) {
+        const d = (len / (sCount + 1)) * i;
+        const sideOffset = (i % 2 === 0 ? -1 : 1) * (seg.width * 0.36 + (seg.halfpipeRadius ?? 3) * 0.25);
         addStar({
           x: seg.start.x + fBefore.x * d + rBefore.x * sideOffset,
-          y: seg.start.y + 1.25,
+          y: seg.start.y + 1.5,
           z: seg.start.z + fBefore.z * d + rBefore.z * sideOffset,
         });
       }
     } else if (kind === 'split_path') {
-      const len = rng.range(16, 20);
-      const seg = buildSegmentBase('split_path', len, baseWidth, 0, 0);
-      seg.branchWidth = Math.max(2.6, baseWidth * 0.55);
+      const len = layoutRng.range(14, 30);
+      const seg = buildSegmentBase('split_path', len, varyW(baseWidth, 0.88, 1.18), 0, 0);
+      seg.branchWidth = Math.max(2.4, seg.width * layoutRng.range(0.45, 0.68));
       // Reward taking the wooden side branch by placing a sticky mud/slime puddle on the main track!
       tryAddSlowZone(
         seg,
@@ -1782,15 +1941,17 @@ export function generateLevel(options: {
         );
       }
     } else if (kind === 'wave_hills') {
-      // Joyful smooth undulating rollercoaster hills!
-      const len = 24;
-      const seg = buildSegmentBase('wave_hills', len, baseWidth + 0.8, 0, 0);
+      // Joyful smooth undulating rollercoaster hills (varied length, cycles & amplitude)!
+      const len = layoutRng.range(20, 44);
+      const cycles = layoutRng.pick([1.5, 2, 2.5, 3]);
+      const amp = layoutRng.range(1.15, 2.05);
+      const seg = buildSegmentBase('wave_hills', len, varyW(baseWidth + 0.6, 0.88, 1.22), 0, 0);
       const waveSamples: Vec3[] = [];
-      const steps = 16;
+      const steps = Math.max(16, Math.round(len / 1.8));
       for (let i = 0; i <= steps; i++) {
         const t = i / steps;
         const dist = len * t;
-        const h = Math.sin(t * Math.PI * 2) * 1.45 * (1 - Math.abs(t * 2 - 1) * 0.25);
+        const h = Math.sin(t * Math.PI * 2 * cycles) * amp * (1 - Math.abs(t * 2 - 1) * 0.2);
         waveSamples.push({
           x: seg.start.x + fBefore.x * dist,
           y: seg.start.y + h,
@@ -1798,16 +1959,16 @@ export function generateLevel(options: {
         });
       }
       seg.samples = waveSamples;
-      // Stars floating above each gentle wave crest & trough
+      // Stars floating above wave crests & troughs
       for (let i = 0; i < 3; i++) {
-        const idx = 3 + i * 5;
+        const idx = Math.min(steps - 1, Math.round(((i + 0.5) / 3) * steps));
         const pt = waveSamples[idx];
         addStar({ x: pt.x, y: pt.y + 1.35, z: pt.z });
       }
     } else if (kind === 'pinball_zone') {
       // Extra-wide playful bumper arena with 5 VARIED formations chosen independently via obsRng!
-      const len = 18;
-      const width = baseWidth + 3.6;
+      const len = layoutRng.range(15, 26);
+      const width = baseWidth + layoutRng.range(2.8, 4.8);
       const seg = buildSegmentBase('pinball_zone', len, width, 0, 0);
       const dMid = len * 0.5;
       const formation = obsRng.int(0, 4);
@@ -1894,8 +2055,8 @@ export function generateLevel(options: {
       });
     } else {
       // Straight segment populated independently via shuffled obsRng bag!
-      const len = layoutRng.range(15, 21);
-      const seg = buildSegmentBase('straight', len, baseWidth + 0.4, 0, 0);
+      const len = layoutRng.range(10, 34);
+      const seg = buildSegmentBase('straight', len, varyW(baseWidth + 0.3, 0.84, 1.24), 0, 0);
       const chosenObs = drawStraightObs();
 
       if (chosenObs === 'bowling_pins') {
@@ -2138,7 +2299,19 @@ export function generateLevel(options: {
     });
   }
   if (stars.length > 30) {
-    stars.length = 30;
+    // Even full-track thinning: preserve all Mega-Stars and evenly space regular stars start-to-finish!
+    const megas = stars.filter((s) => (s.value ?? 1) > 1);
+    const regulars = stars.filter((s) => (s.value ?? 1) <= 1);
+    const keepRegular = Math.max(0, 30 - megas.length);
+    const picked: StarData[] = [...megas];
+    if (keepRegular > 0 && regulars.length > 0) {
+      for (let i = 0; i < keepRegular; i++) {
+        const idx = Math.floor((i * regulars.length) / keepRegular);
+        picked.push(regulars[idx]);
+      }
+    }
+    stars.length = 0;
+    stars.push(...picked.slice(0, 30));
   }
 
   // Finish segment (escape turn first if straight ahead is blocked!)
