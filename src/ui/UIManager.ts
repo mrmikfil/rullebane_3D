@@ -332,7 +332,7 @@ export class UIManager {
             <div class="profile-name">Ny spiller</div>
           </button>
         </div>
-        <div style="position:fixed; bottom:10px; right:14px; font-size:0.78rem; font-weight:800; opacity:0.65; pointer-events:none;">v9</div>
+        <div style="position:fixed; bottom:10px; right:14px; font-size:0.78rem; font-weight:800; opacity:0.65; pointer-events:none;">v10</div>
       </div>
     `;
 
@@ -423,7 +423,7 @@ export class UIManager {
     const nextLvl = p.unlockedLevels[diff];
     const themeChips: Array<{ id: ThemeChoice; icon: string; label: string; locked: boolean }> = [
       { id: 'random', icon: '🎲', label: 'Blandet', locked: false },
-      ...(['grass', 'waterpark', 'ice', 'space', 'lava'] as ThemeId[]).map((id) => {
+      ...(['grass', 'blocks', 'waterpark', 'ice', 'space', 'lava'] as ThemeId[]).map((id) => {
         const cfg = getThemeConfig(id);
         return {
           id,

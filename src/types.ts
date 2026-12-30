@@ -11,7 +11,7 @@ export type GameState =
 
 export type Difficulty = 'easy' | 'medium' | 'hard';
 
-export type ThemeId = 'grass' | 'space' | 'ice' | 'lava' | 'waterpark';
+export type ThemeId = 'grass' | 'blocks' | 'space' | 'ice' | 'lava' | 'waterpark';
 
 export type ThemeChoice = ThemeId | 'random';
 

@@ -339,6 +339,7 @@ export function generateLevel(options: {
             'crumble_bridge',
             'seesaw_bridge',
             'gauntlet',
+            'straight',
             'narrow_beam',
             'tilted_deck',
             'moving_platform_h',
@@ -366,6 +367,7 @@ export function generateLevel(options: {
             'crumble_bridge',
             'seesaw_bridge',
             'gauntlet',
+            'straight',
             'narrow_beam',
             'tilted_deck',
             'moving_platform_h',
@@ -394,6 +396,7 @@ export function generateLevel(options: {
   let hasNarrow = false;
   let hasTilt = false;
   let megaStarsPlaced = 0;
+  let slowZoneCount = 0;
 
   const tryInsertSharpCorner = (preferredDir?: 1 | -1): boolean => {
     const leadLen = 7.5;
@@ -1011,6 +1014,20 @@ export function generateLevel(options: {
           range: seg.width * 0.34,
         });
       }
+      if (rng.chance(0.6)) {
+        const dSlow = len * 0.36;
+        seg.obstacles.push({
+          id: `obs_${obsIdCounter++}`,
+          kind: 'slow_zone',
+          position: { x: seg.start.x + fBefore.x * dSlow, y: seg.start.y, z: seg.start.z + fBefore.z * dSlow },
+          yaw: seg.startYaw,
+          width: Math.min(seg.width * 0.58, 4.6),
+          speed: 0,
+          phase: 0,
+          range: 3.4,
+        });
+        slowZoneCount++;
+      }
       addStar({ x: seg.start.x + fBefore.x * (len * 0.36), y: seg.start.y + 1.2, z: seg.start.z + fBefore.z * (len * 0.36) });
       addStar({ x: seg.start.x + fBefore.x * (len * 0.64), y: seg.start.y + 1.2, z: seg.start.z + fBefore.z * (len * 0.64) });
     } else if (kind === 'ramp_up' || kind === 'ramp_down') {
@@ -1044,6 +1061,19 @@ export function generateLevel(options: {
       const width = difficulty === 'easy' ? 5.6 : difficulty === 'medium' ? 3.1 : 2.15;
       const len = rng.range(13, 18);
       const seg = buildSegmentBase('bridge', len, width, 0, 0);
+      if (difficulty !== 'easy' && rng.chance(0.45)) {
+        seg.obstacles.push({
+          id: `obs_${obsIdCounter++}`,
+          kind: 'slow_zone',
+          position: { x: seg.mid.x, y: seg.mid.y, z: seg.mid.z },
+          yaw: seg.startYaw,
+          width: Math.min(seg.width * 0.82, 2.8),
+          speed: 0,
+          phase: 0,
+          range: 3.8,
+        });
+        slowZoneCount++;
+      }
       for (let i = 1; i <= 2; i++) {
         const d = (len / 3) * i;
         addStar({
@@ -1126,6 +1156,24 @@ export function generateLevel(options: {
     } else if (kind === 'halfpipe') {
       const len = rng.range(16, 20);
       const seg = buildSegmentBase('halfpipe', len, baseWidth + 2.2, 0, 0);
+      if (rng.chance(0.7)) {
+        const lat = (rng.chance(0.5) ? 1 : -1) * (seg.width * 0.14);
+        seg.obstacles.push({
+          id: `obs_${obsIdCounter++}`,
+          kind: 'slow_zone',
+          position: {
+            x: seg.mid.x + rBefore.x * lat,
+            y: seg.mid.y,
+            z: seg.mid.z + rBefore.z * lat,
+          },
+          yaw: seg.startYaw,
+          width: Math.min(seg.width * 0.52, 4.4),
+          speed: 0,
+          phase: 0,
+          range: 4.2,
+        });
+        slowZoneCount++;
+      }
       for (let i = 1; i <= 3; i++) {
         const d = (len / 4) * i;
         const sideOffset = (i === 2 ? -1 : 1) * 1.1;
@@ -1154,6 +1202,7 @@ export function generateLevel(options: {
         phase: 0,
         range: 4.0,
       });
+      slowZoneCount++;
       // Extra reward stars on the bonus side branch (middle star is a gleaming Mega-Star!)
       const sideOffset = seg.width * 0.5 + seg.branchWidth * 0.65 + 1.2;
       for (let i = 1; i <= 3; i++) {
@@ -1217,6 +1266,24 @@ export function generateLevel(options: {
           phase: 0,
           range: 0,
         });
+      }
+      if (rng.chance(0.55)) {
+        const sideLat = (rng.chance(0.5) ? 1 : -1) * (width * 0.24);
+        seg.obstacles.push({
+          id: `obs_${obsIdCounter++}`,
+          kind: 'slow_zone',
+          position: {
+            x: seg.start.x + fBefore.x * dMid + rBefore.x * sideLat,
+            y: seg.start.y,
+            z: seg.start.z + fBefore.z * dMid + rBefore.z * sideLat,
+          },
+          yaw: seg.startYaw,
+          width: 3.4,
+          speed: 0,
+          phase: 0,
+          range: 3.4,
+        });
+        slowZoneCount++;
       }
       addStar({
         x: seg.start.x + fBefore.x * dMid,
@@ -1381,7 +1448,7 @@ export function generateLevel(options: {
       }
 
       // Add a sticky mud/slime slow puddle on straight segments sometimes for extra texture!
-      if (s > 0 && rng.chance(0.55)) {
+      if (s > 0 && rng.chance(0.65)) {
         seg.obstacles.push({
           id: `obs_${obsIdCounter++}`,
           kind: 'slow_zone',
@@ -1396,6 +1463,7 @@ export function generateLevel(options: {
           phase: 0,
           range: 3.6,
         });
+        slowZoneCount++;
       }
       // Stars along straightaway
       const starCount = rng.int(1, 2);
@@ -1425,6 +1493,25 @@ export function generateLevel(options: {
 
     prevPrevKind = prevKind;
     prevKind = kind;
+  }
+
+  // Ensure every level features at least 1 theme-matched slow_zone puddle outside split_path too!
+  if (slowZoneCount === 0) {
+    const candidate = segments.find(
+      (s) => s.kind === 'straight' || s.kind === 'halfpipe' || s.kind === 'pinball_zone' || s.kind === 'gauntlet' || s.kind === 'bridge'
+    );
+    if (candidate) {
+      candidate.obstacles.push({
+        id: `obs_${obsIdCounter++}`,
+        kind: 'slow_zone',
+        position: { x: candidate.mid.x, y: candidate.mid.y, z: candidate.mid.z },
+        yaw: candidate.startYaw,
+        width: Math.min(candidate.width * 0.6, 4.4),
+        speed: 0,
+        phase: 0,
+        range: 3.6,
+      });
+    }
   }
 
   // Ensure every level has at least 1 powerup for extra fun

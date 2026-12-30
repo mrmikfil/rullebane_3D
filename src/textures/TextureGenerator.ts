@@ -33,10 +33,13 @@ export class TextureGenerator {
   private sideTexCache = new Map<ThemeId, THREE.CanvasTexture>();
   private skyTexCache = new Map<ThemeId, THREE.CanvasTexture>();
   private slowZoneTexCache = new Map<ThemeId, THREE.CanvasTexture>();
+  private bridgeTexCache = new Map<ThemeId, THREE.CanvasTexture>();
   private envRT: THREE.WebGLRenderTarget | null = null;
 
   public readonly shadowTexture: THREE.CanvasTexture;
   public readonly glowTexture: THREE.CanvasTexture;
+  public readonly starSparkleTexture: THREE.CanvasTexture;
+  public readonly planetTexture: THREE.CanvasTexture;
   public readonly boostTexture: THREE.CanvasTexture;
   public readonly jumpPadTexture: THREE.CanvasTexture;
   public readonly checkerTexture: THREE.CanvasTexture;
@@ -53,6 +56,8 @@ export class TextureGenerator {
     this.lowPower = lowPower;
     this.shadowTexture = this.createShadowTexture();
     this.glowTexture = this.createGlowTexture();
+    this.starSparkleTexture = this.createStarSparkleTexture();
+    this.planetTexture = this.createPlanetTexture();
     this.boostTexture = this.createBoostTexture();
     this.jumpPadTexture = this.createJumpPadTexture();
     this.checkerTexture = this.createCheckerTexture();
@@ -263,32 +268,164 @@ export class TextureGenerator {
     return tex;
   }
 
+  public getBridgeTexture(theme: ThemeId): THREE.CanvasTexture {
+    const cached = this.bridgeTexCache.get(theme);
+    if (cached) return cached;
+    const tex = this.createBridgeTexture(theme);
+    this.bridgeTexCache.set(theme, tex);
+    return tex;
+  }
+
+  private createBridgeTexture(theme: ThemeId): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(256, 256);
+    if (theme === 'blocks') {
+      // Crisp pixel-art Minecraft oak planks (16x16 style!)
+      const px = 16;
+      const shades = ['#c29357', '#b38246', '#a47439', '#cf9f61'];
+      for (let row = 0; row < 16; row++) {
+        const plankEdge = row % 4 === 0;
+        const seamCol = (Math.floor(row / 4) * 5 + 3) % 16;
+        for (let col = 0; col < 16; col++) {
+          if (plankEdge || (col === seamCol && row % 4 !== 0)) {
+            ctx.fillStyle = '#6b4721';
+          } else {
+            ctx.fillStyle = shades[(row * 3 + col * 5) % shades.length];
+          }
+          ctx.fillRect(col * px, row * px, px, px);
+        }
+      }
+      ctx.fillStyle = '#5c3a1a';
+      ctx.fillRect(0, 0, 12, 256);
+      ctx.fillRect(244, 0, 12, 256);
+    } else if (theme === 'space') {
+      // Sleek sci-fi metallic deck grating with glowing cyan energy rails (NO wood in space!)
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, 256, 256);
+      for (let y = 0; y < 256; y += 32) {
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(14, y + 4, 228, 22);
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(18, y + 7, 220, 6);
+        ctx.fillStyle = '#06b6d4';
+        ctx.globalAlpha = 0.32;
+        ctx.fillRect(36, y + 17, 184, 5);
+        ctx.globalAlpha = 1;
+      }
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(0, 0, 12, 256);
+      ctx.fillRect(244, 0, 12, 256);
+      ctx.fillStyle = '#e879f9';
+      ctx.fillRect(12, 0, 4, 256);
+      ctx.fillRect(240, 0, 4, 256);
+    } else if (theme === 'ice') {
+      // Crystalline pale-blue ice planks with frost shimmer
+      const g = ctx.createLinearGradient(0, 0, 256, 0);
+      g.addColorStop(0, '#38bdf8');
+      g.addColorStop(0.5, '#e0f2fe');
+      g.addColorStop(1, '#38bdf8');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 256, 256);
+      for (let y = 0; y < 256; y += 32) {
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.fillRect(8, y + 4, 240, 12);
+        ctx.fillStyle = 'rgba(2,132,199,0.55)';
+        ctx.fillRect(0, y, 256, 4);
+      }
+      ctx.fillStyle = '#0284c7';
+      ctx.fillRect(0, 0, 12, 256);
+      ctx.fillRect(244, 0, 12, 256);
+    } else if (theme === 'lava') {
+      // Forged dark volcanic iron grating with glowing orange magma slits!
+      ctx.fillStyle = '#1c1917';
+      ctx.fillRect(0, 0, 256, 256);
+      for (let y = 0; y < 256; y += 32) {
+        ctx.fillStyle = '#ea580c';
+        ctx.fillRect(18, y + 22, 220, 6);
+        ctx.fillStyle = '#fde047';
+        ctx.globalAlpha = 0.55;
+        ctx.fillRect(42, y + 24, 172, 2);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#44403c';
+        ctx.fillRect(14, y + 3, 228, 19);
+        ctx.fillStyle = '#57534e';
+        ctx.fillRect(18, y + 6, 220, 5);
+      }
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(0, 0, 10, 256);
+      ctx.fillRect(246, 0, 10, 256);
+    } else if (theme === 'waterpark') {
+      // Bright sunny coral & white resort boardwalk planks!
+      for (let i = 0; i < 8; i++) {
+        const y = i * 32;
+        ctx.fillStyle = i % 2 === 0 ? '#f8fafc' : '#fed7aa';
+        ctx.fillRect(0, y + 2, 256, 28);
+        ctx.fillStyle = '#0ea5e9';
+        ctx.fillRect(0, y, 256, 3);
+      }
+      ctx.fillStyle = '#f43f5e';
+      ctx.fillRect(0, 0, 14, 256);
+      ctx.fillRect(242, 0, 14, 256);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(14, 0, 6, 256);
+      ctx.fillRect(236, 0, 6, 256);
+    } else {
+      return this.woodBridgeTexture;
+    }
+    return finalizeTexture(canvas, 1, 1, true);
+  }
+
   private createSlowZoneTexture(theme: ThemeId): THREE.CanvasTexture {
     const [canvas, ctx] = makeCanvas(256, 256);
     ctx.clearRect(0, 0, 256, 256);
+    if (theme === 'blocks') {
+      // Pixelated Minecraft soul-sand / mud patch!
+      const px = 16;
+      const cols = ['#4a3219', '#5c3d20', '#3a2511', '#6b4726'];
+      for (let r = 2; r < 14; r++) {
+        for (let c = 2; c < 14; c++) {
+          if ((r === 2 || r === 13) && (c === 2 || c === 13)) continue;
+          ctx.fillStyle = cols[(r * 7 + c * 3) % cols.length];
+          ctx.fillRect(c * px, r * px, px, px);
+        }
+      }
+      ctx.fillStyle = '#291a0d';
+      for (const [cx, cy] of [[4, 5], [9, 6], [6, 10], [11, 11]]) {
+        ctx.fillRect(cx * px, cy * px, px, px);
+      }
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
     const palette: Record<ThemeId, [string, string, string]> = {
-      grass: ['#5c3214', '#7c471b', '#a16207'], // mud
-      waterpark: ['#ec4899', '#f9a8d4', '#ffffff'], // foam puddle
-      ice: ['#bae6fd', '#e0f2fe', '#ffffff'], // deep snow drift
-      space: ['#16a34a', '#4ade80', '#bef264'], // alien slime
-      lava: ['#451a03', '#c2410c', '#f97316'], // thick magma tar
+      grass: ['#4c280e', '#7c471b', '#c28840'], // rich glossy mud
+      blocks: ['#4a3219', '#5c3d20', '#6b4726'],
+      waterpark: ['#ec4899', '#f9a8d4', '#ffffff'], // frothy foam puddle
+      ice: ['#7dd3fc', '#e0f2fe', '#ffffff'], // deep snow drift
+      space: ['#15803d', '#4ade80', '#d9f99d'], // glowing alien slime
+      lava: ['#451a03', '#c2410c', '#fde047'], // thick magma tar
     };
     const [base, mid, bubble] = palette[theme];
     const g = ctx.createRadialGradient(128, 128, 18, 128, 128, 118);
     g.addColorStop(0, base);
-    g.addColorStop(0.72, mid);
+    g.addColorStop(0.68, mid);
+    g.addColorStop(0.86, bubble);
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.ellipse(128, 128, 114, 108, 0.25, 0, Math.PI * 2);
     ctx.fill();
-    // Organic bubbly blobs
-    for (let i = 0; i < 14; i++) {
-      const a = (i / 14) * Math.PI * 2;
-      const dist = 24 + (i % 3) * 24;
-      const r = 8 + (i % 4) * 5;
+    ctx.strokeStyle = bubble;
+    ctx.globalAlpha = 0.45;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(128, 128, 72, Math.PI * 1.15, Math.PI * 1.72);
+    ctx.stroke();
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const dist = 22 + (i % 3) * 25;
+      const r = 7 + (i % 4) * 5;
       ctx.fillStyle = i % 2 === 0 ? bubble : base;
-      ctx.globalAlpha = i % 2 === 0 ? 0.65 : 0.45;
+      ctx.globalAlpha = i % 2 === 0 ? 0.72 : 0.48;
       ctx.beginPath();
       ctx.arc(128 + Math.cos(a) * dist, 128 + Math.sin(a) * dist, r, 0, Math.PI * 2);
       ctx.fill();
@@ -797,7 +934,30 @@ export class TextureGenerator {
   private createTrackTexture(theme: ThemeId): THREE.CanvasTexture {
     const [canvas, ctx] = makeCanvas(512, 512);
 
-    if (theme === 'grass') {
+    if (theme === 'blocks') {
+      // Iconic Minecraft-style blocky 16x16 pixel grass with cobblestone borders & gold-block dashes!
+      const px = 32;
+      const greens = ['#4ade80', '#22c55e', '#16a34a', '#15803d', '#65a30d', '#3cb043'];
+      const stones = ['#94a3b8', '#64748b', '#cbd5e1', '#475569'];
+      for (let row = 0; row < 16; row++) {
+        for (let col = 0; col < 16; col++) {
+          if (col === 0 || col === 15) {
+            ctx.fillStyle = stones[(row * 3 + col * 7) % stones.length];
+          } else if ((col === 7 || col === 8) && ((row >= 1 && row <= 5) || (row >= 9 && row <= 13))) {
+            ctx.fillStyle = row % 2 === 0 ? '#fde047' : '#facc15';
+          } else {
+            ctx.fillStyle = greens[(row * 11 + col * 7 + (row ^ col)) % greens.length];
+          }
+          ctx.fillRect(col * px, row * px, px, px);
+        }
+      }
+      for (const [fc, fr, petal] of [[2, 3, '#ef4444'], [13, 6, '#ffffff'], [3, 11, '#fde047'], [12, 13, '#f472b6']] as Array<[number, number, string]>) {
+        ctx.fillStyle = petal;
+        ctx.fillRect(fc * px + 6, fr * px + 6, 18, 18);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(fc * px + 11, fr * px + 11, 8, 8);
+      }
+    } else if (theme === 'grass') {
       const g = ctx.createLinearGradient(0, 0, 512, 0);
       g.addColorStop(0, '#16a34a');
       g.addColorStop(0.5, '#22c55e');
@@ -867,15 +1027,15 @@ export class TextureGenerator {
       ctx.fillRect(242, 24, 28, 190);
       ctx.fillRect(242, 280, 28, 190);
     } else if (theme === 'space') {
-      ctx.fillStyle = '#111834';
+      ctx.fillStyle = '#0c122e';
       ctx.fillRect(0, 0, 512, 512);
-      ctx.fillStyle = '#1e274f';
+      ctx.fillStyle = '#192350';
       for (let y = 8; y < 512; y += 128) {
-        for (let x = 40; x < 472; x += 216) {
+        for (let x = 36; x < 476; x += 224) {
           ctx.fillRect(x, y, 200, 112);
         }
       }
-      ctx.strokeStyle = 'rgba(56,189,248,0.55)';
+      ctx.strokeStyle = 'rgba(56,189,248,0.52)';
       ctx.lineWidth = 4;
       for (let i = 0; i <= 512; i += 64) {
         ctx.beginPath();
@@ -885,12 +1045,30 @@ export class TextureGenerator {
         ctx.lineTo(512, i);
         ctx.stroke();
       }
-      ctx.fillStyle = '#22d3ee';
-      ctx.fillRect(0, 0, 20, 512);
-      ctx.fillRect(492, 0, 20, 512);
+      ctx.fillStyle = '#38bdf8';
+      for (let y = 64; y < 512; y += 128) {
+        for (let x = 64; x < 512; x += 128) {
+          ctx.beginPath();
+          ctx.arc(x, y, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      const lg = ctx.createLinearGradient(0, 0, 48, 0);
+      lg.addColorStop(0, '#22d3ee');
+      lg.addColorStop(1, 'rgba(34,211,238,0)');
+      ctx.fillStyle = lg;
+      ctx.fillRect(0, 0, 48, 512);
+      const rg = ctx.createLinearGradient(464, 0, 512, 0);
+      rg.addColorStop(0, 'rgba(34,211,238,0)');
+      rg.addColorStop(1, '#22d3ee');
+      ctx.fillStyle = rg;
+      ctx.fillRect(464, 0, 48, 512);
       ctx.fillStyle = '#e879f9';
       ctx.fillRect(246, 36, 20, 160);
       ctx.fillRect(246, 292, 20, 160);
+      ctx.fillStyle = '#f5d0fe';
+      ctx.fillRect(252, 44, 8, 144);
+      ctx.fillRect(252, 300, 8, 144);
     } else if (theme === 'ice') {
       const g = ctx.createLinearGradient(0, 0, 512, 0);
       g.addColorStop(0, '#7dd3fc');
@@ -962,10 +1140,10 @@ export class TextureGenerator {
         ctx.lineTo(256, i);
         ctx.stroke();
       }
-    } else if (theme === 'grass') {
+    } else if (theme === 'grass' || theme === 'blocks') {
       for (let i = 0; i < 400; i++) {
         ctx.fillStyle = i % 2 === 0 ? '#686868' : '#969696';
-        ctx.fillRect((i * 47) % 256, (i * 71) % 256, 3, 5);
+        ctx.fillRect((i * 47) % 256, (i * 71) % 256, theme === 'blocks' ? 8 : 3, theme === 'blocks' ? 8 : 5);
       }
     } else {
       ctx.strokeStyle = '#b0b0b0';
@@ -982,7 +1160,24 @@ export class TextureGenerator {
 
   private createSideTexture(theme: ThemeId): THREE.CanvasTexture {
     const [canvas, ctx] = makeCanvas(256, 128);
-    if (theme === 'grass') {
+    if (theme === 'blocks') {
+      // Iconic Minecraft grass-block side: pixel dirt + stone pebbles + hanging pixel grass teeth!
+      const px = 16;
+      const dirt = ['#784c29', '#6b4222', '#875732', '#5c381c'];
+      for (let row = 0; row < 8; row++) {
+        for (let col = 0; col < 16; col++) {
+          const grassDepth = row < 1 || (row === 1 && (col * 3 + 1) % 5 < 3) || (row === 2 && col % 4 === 1);
+          if (grassDepth) {
+            ctx.fillStyle = row === 0 && col % 2 === 0 ? '#4ade80' : '#22c55e';
+          } else if (row >= 6 && (col * 5 + row) % 4 === 0) {
+            ctx.fillStyle = '#64748b';
+          } else {
+            ctx.fillStyle = dirt[(row * 5 + col * 3) % dirt.length];
+          }
+          ctx.fillRect(col * px, row * px, px, px);
+        }
+      }
+    } else if (theme === 'grass') {
       ctx.fillStyle = '#78350f';
       ctx.fillRect(0, 0, 256, 128);
       ctx.fillStyle = '#92400e';
@@ -1030,14 +1225,19 @@ export class TextureGenerator {
   }
 
   private createSkyTexture(theme: ThemeId): THREE.CanvasTexture {
-    const [canvas, ctx] = makeCanvas(512, 256);
-    const g = ctx.createLinearGradient(0, 0, 0, 256);
+    const [canvas, ctx] = makeCanvas(1024, 512);
+    const g = ctx.createLinearGradient(0, 0, 0, 512);
     if (theme === 'grass') {
-      g.addColorStop(0, '#0369a1');
+      g.addColorStop(0, '#0284c7');
       g.addColorStop(0.32, '#0ea5e9');
       g.addColorStop(0.56, '#7dd3fc');
       g.addColorStop(0.75, '#fef9c3');
       g.addColorStop(1, '#bae6fd');
+    } else if (theme === 'blocks') {
+      g.addColorStop(0, '#2563eb');
+      g.addColorStop(0.42, '#60a5fa');
+      g.addColorStop(0.7, '#bfdbfe');
+      g.addColorStop(1, '#dbeafe');
     } else if (theme === 'waterpark') {
       g.addColorStop(0, '#0284c7');
       g.addColorStop(0.38, '#22d3ee');
@@ -1045,41 +1245,67 @@ export class TextureGenerator {
       g.addColorStop(1, '#fef9c3');
     } else if (theme === 'space') {
       g.addColorStop(0, '#020617');
-      g.addColorStop(0.38, '#1e1b4b');
-      g.addColorStop(0.65, '#3b0764');
-      g.addColorStop(1, '#090d24');
+      g.addColorStop(0.36, '#171547');
+      g.addColorStop(0.64, '#2e1065');
+      g.addColorStop(1, '#050819');
     } else if (theme === 'ice') {
-      g.addColorStop(0, '#1d4ed8');
-      g.addColorStop(0.35, '#60a5fa');
-      g.addColorStop(0.65, '#e0f2fe');
+      g.addColorStop(0, '#1e3a8a');
+      g.addColorStop(0.36, '#3b82f6');
+      g.addColorStop(0.66, '#bae6fd');
       g.addColorStop(1, '#f8fafc');
     } else {
-      g.addColorStop(0, '#1c0a0d');
-      g.addColorStop(0.42, '#7c2d12');
-      g.addColorStop(0.7, '#ea580c');
+      g.addColorStop(0, '#140507');
+      g.addColorStop(0.38, '#6b1d14');
+      g.addColorStop(0.68, '#ea580c');
       g.addColorStop(1, '#facc15');
     }
     ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 512, 256);
+    ctx.fillRect(0, 0, 1024, 512);
 
     if (theme === 'grass' || theme === 'waterpark' || theme === 'ice') {
-      const sunGrad = ctx.createRadialGradient(256, 92, 6, 256, 92, 74);
+      const sunGrad = ctx.createRadialGradient(512, 184, 12, 512, 184, 148);
       sunGrad.addColorStop(0, 'rgba(255, 255, 240, 0.95)');
-      sunGrad.addColorStop(0.3, 'rgba(254, 240, 138, 0.5)');
+      sunGrad.addColorStop(0.3, 'rgba(254, 240, 138, 0.52)');
       sunGrad.addColorStop(1, 'rgba(254, 240, 138, 0)');
       ctx.fillStyle = sunGrad;
-      ctx.fillRect(160, 0, 192, 180);
+      ctx.fillRect(320, 0, 384, 360);
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      for (let i = 0; i < 8; i++) {
+        ctx.beginPath();
+        ctx.ellipse((i * 155 + 60) % 1024, 285 + (i % 3) * 24, 95, 22, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (theme === 'blocks') {
+      ctx.fillStyle = 'rgba(254,240,138,0.3)';
+      ctx.fillRect(468, 128, 88, 88);
+      ctx.fillStyle = '#fef9c3';
+      ctx.fillRect(486, 146, 52, 52);
     } else if (theme === 'space') {
-      const n1 = ctx.createRadialGradient(140, 90, 5, 140, 90, 100);
-      n1.addColorStop(0, 'rgba(232,121,249,0.38)');
-      n1.addColorStop(1, 'rgba(232,121,249,0)');
-      ctx.fillStyle = n1;
-      ctx.fillRect(0, 0, 300, 200);
-      const n2 = ctx.createRadialGradient(380, 120, 5, 380, 120, 100);
-      n2.addColorStop(0, 'rgba(34,211,238,0.35)');
-      n2.addColorStop(1, 'rgba(34,211,238,0)');
-      ctx.fillStyle = n2;
-      ctx.fillRect(240, 20, 272, 220);
+      const nebulae: Array<[number, number, number, string]> = [
+        [240, 180, 210, 'rgba(217,70,239,0.34)'],
+        [720, 230, 220, 'rgba(34,211,238,0.30)'],
+        [520, 120, 170, 'rgba(99,102,241,0.36)'],
+        [890, 160, 150, 'rgba(244,114,182,0.26)'],
+      ];
+      for (const [nx, ny, nr, col] of nebulae) {
+        const ng = ctx.createRadialGradient(nx, ny, 8, nx, ny, nr);
+        ng.addColorStop(0, col);
+        ng.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = ng;
+        ctx.fillRect(nx - nr, ny - nr, nr * 2, nr * 2);
+      }
+      const starCols = ['#ffffff', '#bae6fd', '#fef08a', '#e9d5ff', '#fed7aa'];
+      for (let i = 0; i < 240; i++) {
+        const sx = (i * 197 + 31) % 1024;
+        const sy = (i * 89 + 17) % 440;
+        const sr = i % 13 === 0 ? 2.6 : i % 5 === 0 ? 1.7 : 1.05;
+        ctx.fillStyle = starCols[i % starCols.length];
+        ctx.globalAlpha = i % 4 === 0 ? 0.95 : 0.68;
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -1110,6 +1336,51 @@ export class TextureGenerator {
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
+  }
+
+  private createStarSparkleTexture(): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(64, 64);
+    ctx.clearRect(0, 0, 64, 64);
+    const g = ctx.createRadialGradient(32, 32, 1, 32, 32, 28);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.22, 'rgba(255,255,255,0.82)');
+    g.addColorStop(0.55, 'rgba(255,255,255,0.18)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.beginPath();
+    ctx.ellipse(32, 32, 28, 2.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(32, 32, 2.5, 28, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createPlanetTexture(): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(512, 256);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(0, 0, 512, 256);
+    const bands = ['#ffffff', '#cbd5e1', '#f8fafc', '#94a3b8', '#f1f5f9', '#cbd5e1'];
+    for (let y = 0; y < 256; y += 20) {
+      ctx.fillStyle = bands[(y / 20) % bands.length];
+      ctx.globalAlpha = 0.62;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(170, y + ((y % 40) ? 10 : -10), 340, y + ((y % 40) ? -10 : 10), 512, y);
+      ctx.lineTo(512, y + 22);
+      ctx.lineTo(0, y + 22);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.globalAlpha = 0.45;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(220, 140, 44, 18, 0.08, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    return finalizeTexture(canvas, 1, 1, true);
   }
 
   private createBowlingPinTexture(): THREE.CanvasTexture {
@@ -1331,8 +1602,11 @@ export class TextureGenerator {
     this.sideTexCache.forEach((t) => t.dispose());
     this.skyTexCache.forEach((t) => t.dispose());
     this.slowZoneTexCache.forEach((t) => t.dispose());
+    this.bridgeTexCache.forEach((t) => t.dispose());
     this.shadowTexture.dispose();
     this.glowTexture.dispose();
+    this.starSparkleTexture.dispose();
+    this.planetTexture.dispose();
     this.boostTexture.dispose();
     this.jumpPadTexture.dispose();
     this.checkerTexture.dispose();

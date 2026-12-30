@@ -30,8 +30,8 @@ export interface ThemeConfig {
 export const THEME_CONFIGS: Record<ThemeId, ThemeConfig> = {
   grass: {
     id: 'grass',
-    name: 'Græs & Klodser',
-    icon: '🟩',
+    name: 'Græs-eng',
+    icon: '🌿',
     skyTop: 0x38bdf8,
     skyBottom: 0xdbeafe,
     fogColor: 0x93c5fd,
@@ -48,6 +48,32 @@ export const THEME_CONFIGS: Record<ThemeId, ThemeConfig> = {
     guardrailEmissive: 0x000000,
     accentColor: 0x22c55e,
     platformColor: 0xa16207,
+    hasLavaLake: false,
+    hasStars: false,
+    hasClouds: true,
+    hasSnow: false,
+    hasWater: false,
+  },
+  blocks: {
+    id: 'blocks',
+    name: 'Klodser',
+    icon: '🧱',
+    skyTop: 0x3b82f6,
+    skyBottom: 0xdbeafe,
+    fogColor: 0x93c5fd,
+    fogNear: 78,
+    fogFar: 225,
+    ambientColor: 0xffffff,
+    ambientIntensity: 0.84,
+    sunColor: 0xfef9c3,
+    sunIntensity: 1.12,
+    gravityScale: 1.0,
+    friction: 0.72,
+    trackSideColor: 0x6b4226,
+    guardrailColor: 0x92400e,
+    guardrailEmissive: 0x000000,
+    accentColor: 0x65a30d,
+    platformColor: 0x78716c,
     hasLavaLake: false,
     hasStars: false,
     hasClouds: true,
@@ -160,7 +186,7 @@ export const THEME_CONFIGS: Record<ThemeId, ThemeConfig> = {
   },
 };
 
-export const ALL_THEMES: ThemeId[] = ['grass', 'waterpark', 'space', 'ice', 'lava'];
+export const ALL_THEMES: ThemeId[] = ['grass', 'blocks', 'waterpark', 'space', 'ice', 'lava'];
 
 export function getThemeConfig(id: ThemeId): ThemeConfig {
   return THEME_CONFIGS[id] ?? THEME_CONFIGS.grass;

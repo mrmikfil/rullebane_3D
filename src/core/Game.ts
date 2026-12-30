@@ -795,7 +795,7 @@ export class Game {
     if (inSlow && this.ball.horizontalSpeed > 1.2) {
       const th = this.currentLevel.definition.theme;
       const splashHex =
-        th === 'grass' ? 0x78350f : th === 'space' ? 0x4ade80 : th === 'waterpark' ? 0xf9a8d4 : th === 'ice' ? 0xe0f2fe : 0xf97316;
+        th === 'grass' ? 0x78350f : th === 'blocks' ? 0x5c3a21 : th === 'space' ? 0x4ade80 : th === 'waterpark' ? 0xf9a8d4 : th === 'ice' ? 0xe0f2fe : 0xf97316;
       this.particles.emitSplash(pos, splashHex);
     }
 

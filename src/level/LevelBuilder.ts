@@ -749,9 +749,16 @@ export function buildLevel(
 
   const woodBridgeMat = built.trackMaterial(
     new THREE.MeshStandardMaterial({
-      map: textures.woodBridgeTexture,
-      roughness: 0.7,
-      metalness: 0.05,
+      map: textures.getBridgeTexture(definition.theme),
+      emissive:
+        definition.theme === 'space'
+          ? 0x0891b2
+          : definition.theme === 'lava'
+            ? 0x9a3412
+            : 0x000000,
+      emissiveIntensity: definition.theme === 'space' ? 0.22 : definition.theme === 'lava' ? 0.28 : 0,
+      roughness: definition.theme === 'ice' ? 0.18 : definition.theme === 'space' ? 0.35 : 0.68,
+      metalness: definition.theme === 'space' || definition.theme === 'lava' ? 0.45 : 0.06,
     })
   );
 
@@ -1296,9 +1303,16 @@ export function buildLevel(
         const tz = seg.start.z + f.z * d;
         const tileMat = built.trackMaterial(
           new THREE.MeshStandardMaterial({
-            color: 0xd97706,
-            map: textures.woodBridgeTexture,
-            roughness: 0.65,
+            color:
+              definition.theme === 'space'
+                ? 0x38bdf8
+                : definition.theme === 'ice'
+                  ? 0xe0f2fe
+                  : definition.theme === 'lava'
+                    ? 0x78716c
+                    : 0xd97706,
+            map: textures.getBridgeTexture(definition.theme),
+            roughness: definition.theme === 'ice' ? 0.22 : 0.62,
           })
         );
         const mesh = new THREE.Mesh(tileGeo, tileMat);
@@ -2680,7 +2694,9 @@ function buildObstacle(
           ? [0x22d3ee, 0xa855f7, 0x3b82f6]
           : themeId === 'lava'
             ? [0x44403c, 0x292524, 0xf97316]
-            : [0xef4444, 0xfacc15, 0x3b82f6, 0x22c55e, 0xf97316, 0xa855f7];
+            : themeId === 'blocks'
+              ? [0xdc2626, 0xfef2f2, 0xb45309, 0xfacc15, 0xdc2626, 0xf59e0b]
+              : [0xef4444, 0xfacc15, 0x3b82f6, 0x22c55e, 0xf97316, 0xa855f7];
 
       const rows = [
         { y: size * 0.5, lats: [-size * 1.05, 0, size * 1.05] },
@@ -3116,6 +3132,33 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
     spireInst.instanceMatrix.needsUpdate = true;
     craterInst.instanceMatrix.needsUpdate = true;
     built.group.add(spireInst, craterInst);
+
+    // Dramatic glowing basalt crystal obelisks safely beside the Lava track!
+    const obGeo = built.trackGeometry(new THREE.BoxGeometry(2.8, 12, 2.8));
+    const obMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.85 }));
+    const veinGeo = built.trackGeometry(new THREE.BoxGeometry(3.05, 0.9, 3.05));
+    const veinMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 0.95 })
+    );
+    for (let i = 1; i < segs.length - 1; i += 2) {
+      const s = segs[i];
+      const r = rightDir(s.startYaw);
+      const side = i % 4 === 1 ? -1 : 1;
+      const ox = s.mid.x + r.x * side * (s.width * 0.5 + 13);
+      const oz = s.mid.z + r.z * side * (s.width * 0.5 + 13);
+      const oy = s.mid.y - 3.5;
+      if (!isClearOfTrack(ox, oy + 4, oz, 8, 16)) continue;
+      const og = new THREE.Group();
+      og.add(new THREE.Mesh(obGeo, obMat));
+      for (const vy of [-2.4, 0.8, 3.6]) {
+        const band = new THREE.Mesh(veinGeo, veinMat);
+        band.position.y = vy;
+        og.add(band);
+      }
+      og.position.set(ox, oy, oz);
+      og.rotation.y = i * 0.5;
+      built.group.add(og);
+    }
   }
 
   if (theme.hasWater) {
@@ -3167,54 +3210,272 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
   }
 
   if (theme.hasStars) {
-    const starCount = 850;
+    // Soft glowing 4-point starburst colored stars (ZERO square pixels!)
+    const starCount = lowPower ? 520 : 880;
     const positions = new Float32Array(starCount * 3);
+    const colors = new Float32Array(starCount * 3);
+    const starPalette = [
+      new THREE.Color(0xffffff),
+      new THREE.Color(0xbae6fd),
+      new THREE.Color(0xfef08a),
+      new THREE.Color(0xe9d5ff),
+      new THREE.Color(0xfed7aa),
+    ];
     for (let i = 0; i < starCount; i++) {
       const a = Math.random() * Math.PI * 2;
-      const dist = 65 + Math.random() * 145;
-      positions[i * 3] = centerX + Math.cos(a) * dist;
-      positions[i * 3 + 1] = (Math.random() - 0.35) * 145;
-      positions[i * 3 + 2] = centerZ + Math.sin(a) * dist;
+      const dist = Math.max(85, maxTrackRadius + 25) + Math.random() * 145;
+      positions[i * 3] = Math.cos(a) * dist;
+      positions[i * 3 + 1] = (Math.random() - 0.35) * 155;
+      positions[i * 3 + 2] = Math.sin(a) * dist;
+      const c = starPalette[i % starPalette.length];
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
     }
     const ptsGeo = built.trackGeometry(new THREE.BufferGeometry());
     ptsGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const pMat = built.trackMaterial(new THREE.PointsMaterial({ color: 0xffffff, size: 1.5 }));
-    built.group.add(new THREE.Points(ptsGeo, pMat));
+    ptsGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const pMat = built.trackMaterial(
+      new THREE.PointsMaterial({
+        map: textures.starSparkleTexture,
+        vertexColors: true,
+        size: lowPower ? 3.8 : 4.8,
+        transparent: true,
+        alphaTest: 0.01,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        sizeAttenuation: true,
+      })
+    );
+    const starField = new THREE.Points(ptsGeo, pMat);
+    starField.position.set(centerX, maxTrackY, centerZ);
+    built.group.add(starField);
+    built.animatedProps.push({ obj: starField, baseY: maxTrackY, phase: 0, speed: 0, bobAmp: 0, spinY: 0.008 });
 
-    const planetColors = [0xf472b6, 0x38bdf8, 0xfacc15, 0xa855f7];
-    const ringGeo = built.trackGeometry(new THREE.RingGeometry(1.35, 1.95, 36));
+    // Banded gas-giant planets with double concentric rings!
+    const planetColors = [0xf472b6, 0x38bdf8, 0xfacc15, 0xa855f7, 0x34d399];
+    const ringGeo = built.trackGeometry(new THREE.RingGeometry(1.35, 1.85, 40));
+    const ringOuterGeo = built.trackGeometry(new THREE.RingGeometry(1.94, 2.22, 40));
     for (let i = 0; i < 5; i++) {
       const g = new THREE.Group();
-      const radius = 5.5 + (i % 3) * 2.5;
+      const radius = 6.2 + (i % 3) * 2.8;
       const pGeo = built.trackGeometry(new THREE.SphereGeometry(radius, 28, 22));
       const mat = built.trackMaterial(
-        new THREE.MeshStandardMaterial({ color: planetColors[i % planetColors.length], roughness: 0.5 })
+        new THREE.MeshStandardMaterial({
+          color: planetColors[i % planetColors.length],
+          map: textures.planetTexture,
+          roughness: 0.45,
+          metalness: 0.08,
+        })
       );
       g.add(new THREE.Mesh(pGeo, mat));
       if (i % 2 === 0) {
         const ringMat = built.trackMaterial(
-          new THREE.MeshBasicMaterial({ color: 0xfef08a, side: THREE.DoubleSide, transparent: true, opacity: 0.58 })
+          new THREE.MeshBasicMaterial({ color: 0xfef08a, side: THREE.DoubleSide, transparent: true, opacity: 0.56 })
+        );
+        const outerMat = built.trackMaterial(
+          new THREE.MeshBasicMaterial({ color: 0x7dd3fc, side: THREE.DoubleSide, transparent: true, opacity: 0.36 })
         );
         const r = new THREE.Mesh(ringGeo, ringMat);
         r.scale.setScalar(radius);
         r.rotation.x = Math.PI / 2.3;
-        g.add(r);
+        const ro = new THREE.Mesh(ringOuterGeo, outerMat);
+        ro.scale.setScalar(radius);
+        ro.rotation.x = Math.PI / 2.3;
+        g.add(r, ro);
       }
       const py = maxTrackY + 12 + i * 5;
       let px = centerX + (i % 2 === 0 ? -maxTrackRadius - 24 - i * 6 : maxTrackRadius + 24 + i * 6);
       const pz = centerZ - 48 + i * 30;
-      if (!isClearOfTrack(px, py, pz, radius + 10, 24)) {
-        const dir = px >= centerX ? 1 : -1;
-        px += dir * 32;
+      if (!isClearOfTrack(px, py, pz, radius + 14, 24)) {
+        px += (px >= centerX ? 1 : -1) * 34;
       }
       g.position.set(px, py, pz);
       built.group.add(g);
-      built.animatedProps.push({ obj: g, baseY: py, phase: i, speed: 0.6, spinY: 0.12 });
+      built.animatedProps.push({ obj: g, baseY: py, phase: i, speed: 0.55, spinY: 0.1 });
+    }
+
+    // Floating glowing cosmic crystal asteroids beside the Space track!
+    const rockGeo = built.trackGeometry(new THREE.DodecahedronGeometry(2.8, 0));
+    const rockMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 }));
+    const crysGeo = built.trackGeometry(new THREE.OctahedronGeometry(1.1, 0));
+    const crysCyan = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x06b6d4, emissiveIntensity: 0.72, roughness: 0.18 })
+    );
+    const crysMag = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0xe879f9, emissive: 0xc026d3, emissiveIntensity: 0.72, roughness: 0.18 })
+    );
+    for (let i = 1; i < segs.length - 1; i += 2) {
+      const s = segs[i];
+      const r = rightDir(s.startYaw);
+      const side = i % 4 === 1 ? -1 : 1;
+      const ax = s.mid.x + r.x * side * (s.width * 0.5 + 14 + (i % 3) * 4);
+      const az = s.mid.z + r.z * side * (s.width * 0.5 + 14 + (i % 3) * 4);
+      const ay = s.mid.y - 1.5 + (i % 3) * 2.5;
+      if (!isClearOfTrack(ax, ay, az, 9, 14)) continue;
+      const ag = new THREE.Group();
+      ag.add(new THREE.Mesh(rockGeo, rockMat));
+      const c1 = new THREE.Mesh(crysGeo, i % 2 === 0 ? crysCyan : crysMag);
+      c1.position.set(1.2, 2.2, 0.4);
+      c1.scale.set(0.8, 1.9, 0.8);
+      const c2 = new THREE.Mesh(crysGeo, i % 2 === 0 ? crysMag : crysCyan);
+      c2.position.set(-1.1, 1.9, -0.5);
+      c2.scale.set(0.6, 1.4, 0.6);
+      c2.rotation.z = 0.38;
+      ag.add(c1, c2);
+      ag.position.set(ax, ay, az);
+      built.group.add(ag);
+      built.animatedProps.push({ obj: ag, baseY: ay, phase: i * 0.9, speed: 0.65, bobAmp: 0.85, spinY: 0.22 });
+    }
+  }
+
+  // === 1B. AUTHENTIC MINECRAFT-INSPIRED VOXEL WORLD ("Klodser") ===
+  if (built.definition.theme === 'blocks') {
+    // Classic stepped voxel mountain ring around horizonDist
+    const voxelGeo = built.trackGeometry(new THREE.BoxGeometry(24, 18, 24));
+    const vStoneMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.9 }));
+    const vGrassMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.8 }));
+    const ringCount = 14;
+    const baseInst = new THREE.InstancedMesh(voxelGeo, vStoneMat, ringCount);
+    const capInst = new THREE.InstancedMesh(voxelGeo, vGrassMat, ringCount);
+    const tmpM = new THREE.Matrix4();
+    const tmpP = new THREE.Vector3();
+    const tmpQ = new THREE.Quaternion();
+    const tmpS = new THREE.Vector3();
+    for (let i = 0; i < ringCount; i++) {
+      const a = (i / ringCount) * Math.PI * 2;
+      let dist = horizonDist + (i % 3) * 18;
+      const hs = 1.0 + (i % 3) * 0.65;
+      let mx = centerX + Math.cos(a) * dist;
+      let mz = centerZ + Math.sin(a) * dist;
+      const my = minTrackY - 22;
+      if (!isClearOfTrack(mx, my + 20, mz, 36, 120)) {
+        dist += 48;
+        mx = centerX + Math.cos(a) * dist;
+        mz = centerZ + Math.sin(a) * dist;
+      }
+      tmpM.compose(tmpP.set(mx, my + 9 * hs, mz), tmpQ, tmpS.set(1.2, hs, 1.2));
+      baseInst.setMatrixAt(i, tmpM);
+      tmpM.compose(tmpP.set(mx, my + 18 * hs + 4.5, mz), tmpQ, tmpS.set(0.9, 0.5, 0.9));
+      capInst.setMatrixAt(i, tmpM);
+    }
+    baseInst.instanceMatrix.needsUpdate = true;
+    capInst.instanceMatrix.needsUpdate = true;
+    built.group.add(baseInst, capInst);
+
+    // Classic flat white Minecraft blocky clouds!
+    const bCloudGeo = built.trackGeometry(new THREE.BoxGeometry(14, 2.2, 10));
+    const bCloudMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.92 }));
+    const bcCount = 14;
+    const bcInst = new THREE.InstancedMesh(bCloudGeo, bCloudMat, bcCount);
+    for (let i = 0; i < bcCount; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      let cx = centerX + side * (28 + ((i * 23) % 48));
+      const cy = maxTrackY + 16 + (i % 3) * 5;
+      let cz = centerZ + 80 - i * 18;
+      if (!isClearOfTrack(cx, cy, cz, 12, 14)) {
+        cx += side * 28;
+        cz += 18;
+      }
+      tmpM.compose(tmpP.set(cx, cy, cz), tmpQ, tmpS.set(1 + (i % 2) * 0.5, 1, 1));
+      bcInst.setMatrixAt(i, tmpM);
+    }
+    bcInst.instanceMatrix.needsUpdate = true;
+    built.group.add(bcInst);
+
+    // Glowing square yellow pixel sun!
+    const sqSunGeo = built.trackGeometry(new THREE.BoxGeometry(18, 18, 2));
+    const sqSunMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+    const sqSun = new THREE.Mesh(sqSunGeo, sqSunMat);
+    sqSun.position.set(centerX - 52, maxTrackY + 54, centerZ - (maxTrackRadius + 90));
+    built.group.add(sqSun);
+
+    // Soft blocky sky sea underneath
+    const vSeaGeo = built.trackGeometry(new THREE.PlaneGeometry(460, 460));
+    vSeaGeo.rotateX(-Math.PI / 2);
+    const vSeaMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xdbeafe, transparent: true, opacity: 0.65 }));
+    const vSea = new THREE.Mesh(vSeaGeo, vSeaMat);
+    vSea.position.set(centerX, minTrackY - 30, centerZ);
+    built.group.add(vSea);
+
+    // Blocky floating voxel islands with Minecraft oak trees, spruce trees & watchtowers!
+    const iTopGeo = built.trackGeometry(new THREE.BoxGeometry(9, 1.8, 9));
+    const iMidGeo = built.trackGeometry(new THREE.BoxGeometry(7, 3.0, 7));
+    const iBotGeo = built.trackGeometry(new THREE.BoxGeometry(4.5, 2.5, 4.5));
+    const vTrunkGeo = built.trackGeometry(new THREE.BoxGeometry(1.4, 4.5, 1.4));
+    const vLeafBotGeo = built.trackGeometry(new THREE.BoxGeometry(5.0, 2.2, 5.0));
+    const vLeafTopGeo = built.trackGeometry(new THREE.BoxGeometry(3.2, 1.8, 3.2));
+    const vTowerGeo = built.trackGeometry(new THREE.BoxGeometry(4.2, 6.2, 4.2));
+    const vWinGeo = built.trackGeometry(new THREE.BoxGeometry(1.1, 1.1, 4.35));
+
+    const vDirtMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x784c29, roughness: 0.9 }));
+    const vLogMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x5c381c, roughness: 0.88 }));
+    const vBirchMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.8 }));
+    const vLeafMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.78 }));
+    const vSpruceMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.8 }));
+    const vGlowMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
+
+    for (let i = 1; i < segs.length - 1; i += 2) {
+      const s = segs[i];
+      const baseSide = i % 4 === 1 ? -1 : 1;
+      const r = rightDir(s.startYaw);
+      const baseDist = s.width * 0.5 + 14 + (i % 3) * 5;
+      const py = s.mid.y - 4.5;
+      let px: number | null = null;
+      let pz: number | null = null;
+      for (const [ts, td] of [[baseSide, baseDist], [-baseSide, baseDist], [baseSide, baseDist + 12], [-baseSide, baseDist + 12]] as Array<[number, number]>) {
+        const tx = s.mid.x + r.x * ts * td;
+        const tz = s.mid.z + r.z * ts * td;
+        if (isClearOfTrack(tx, py + 4, tz, 10.5, 16)) {
+          px = tx;
+          pz = tz;
+          break;
+        }
+      }
+      if (px === null || pz === null) continue;
+      const isl = new THREE.Group();
+      const top = new THREE.Mesh(iTopGeo, vGrassMat);
+      const mid = new THREE.Mesh(iMidGeo, vDirtMat);
+      mid.position.y = -2.3;
+      const bot = new THREE.Mesh(iBotGeo, vStoneMat);
+      bot.position.y = -4.9;
+      isl.add(top, mid, bot);
+
+      const variant = Math.floor(i / 2) % 3;
+      if (variant === 0) {
+        // Classic Minecraft oak cube tree
+        const tr = new THREE.Mesh(vTrunkGeo, vLogMat);
+        tr.position.y = 3.1;
+        const l1 = new THREE.Mesh(vLeafBotGeo, vLeafMat);
+        l1.position.y = 5.4;
+        const l2 = new THREE.Mesh(vLeafTopGeo, vLeafMat);
+        l2.position.y = 7.2;
+        isl.add(tr, l1, l2);
+      } else if (variant === 1) {
+        // Birch / spruce blocky tree
+        const tr = new THREE.Mesh(vTrunkGeo, vBirchMat);
+        tr.position.y = 3.1;
+        const l1 = new THREE.Mesh(vLeafBotGeo, vSpruceMat);
+        l1.position.y = 4.6;
+        const l2 = new THREE.Mesh(vLeafTopGeo, vSpruceMat);
+        l2.position.y = 6.5;
+        isl.add(tr, l1, l2);
+      } else {
+        // Blocky voxel stone watchtower with warm glowing pixel windows!
+        const tw = new THREE.Mesh(vTowerGeo, vStoneMat);
+        tw.position.y = 4.0;
+        const win = new THREE.Mesh(vWinGeo, vGlowMat);
+        win.position.y = 4.8;
+        isl.add(tw, win);
+      }
+      isl.position.set(px, py, pz);
+      built.group.add(isl);
+      built.animatedProps.push({ obj: isl, baseY: py, phase: i * 0.8, speed: 0.5, bobAmp: 0.4 });
     }
   }
 
   // === 2. FLUFFY MULTI-PUFF CLOUDS (single batched InstancedMesh = 1 draw call!) ===
-  if (theme.hasClouds) {
+  if (theme.hasClouds && built.definition.theme !== 'blocks') {
     const cloudMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 }));
     const puffGeo = built.trackGeometry(new THREE.SphereGeometry(2.8, 10, 8));
     const offsets: Array<[number, number, number, number]> = [
@@ -3382,6 +3643,46 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
         const turret = createTurret(built);
         turret.position.y = 0.6;
         island.add(turret);
+      } else if (built.definition.theme === 'ice' && variant % 2 === 1) {
+        // Faceted glowing frost crystal spire!
+        const frostGeo = built.trackGeometry(new THREE.OctahedronGeometry(1.8, 0));
+        const frostMat = built.trackMaterial(
+          new THREE.MeshStandardMaterial({
+            color: 0x7dd3fc,
+            emissive: 0x0284c7,
+            emissiveIntensity: 0.38,
+            roughness: 0.15,
+            metalness: 0.25,
+          })
+        );
+        const c1 = new THREE.Mesh(frostGeo, frostMat);
+        c1.scale.set(0.95, 2.5, 0.95);
+        c1.position.set(0, 3.6, 0);
+        const c2 = new THREE.Mesh(frostGeo, frostMat);
+        c2.scale.set(0.6, 1.5, 0.6);
+        c2.position.set(1.6, 2.2, 0.4);
+        c2.rotation.z = -0.35;
+        const c3 = new THREE.Mesh(frostGeo, frostMat);
+        c3.scale.set(0.55, 1.35, 0.55);
+        c3.position.set(-1.4, 2.0, -0.5);
+        c3.rotation.z = 0.32;
+        island.add(c1, c2, c3);
+      } else if (built.definition.theme === 'waterpark') {
+        // Cheerful striped beach parasol + sandy island!
+        const poleGeo = built.trackGeometry(new THREE.CylinderGeometry(0.14, 0.16, 4.6, 8));
+        const poleMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 }));
+        const umbGeo = built.trackGeometry(new THREE.ConeGeometry(3.2, 1.6, 8));
+        const umbMat = built.trackMaterial(
+          new THREE.MeshStandardMaterial({
+            color: variant % 2 === 0 ? 0xf43f5e : 0xfacc15,
+            roughness: 0.38,
+          })
+        );
+        const pole = new THREE.Mesh(poleGeo, poleMat);
+        pole.position.y = 2.8;
+        const umb = new THREE.Mesh(umbGeo, umbMat);
+        umb.position.y = 5.2;
+        island.add(pole, umb);
       } else if (built.definition.theme === 'ice' || variant === 2) {
         const pine = createLayeredPine(trunkGeo, pineTierGeo, trunkMat, pineMat);
         pine.position.set(0.6, 0.5, 0);

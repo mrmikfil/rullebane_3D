@@ -55,7 +55,7 @@ export function createBaseProfile(params: {
     unlockedBalls: ['classic'],
     unlockedTrails: ['none'],
     unlockedSounds: ['standard'],
-    unlockedThemes: ['grass', 'waterpark'],
+    unlockedThemes: ['grass', 'blocks', 'waterpark'],
     equippedBall: 'classic',
     equippedTrail: 'none',
     equippedSound: 'standard',

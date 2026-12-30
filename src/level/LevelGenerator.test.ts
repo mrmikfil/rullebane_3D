@@ -15,7 +15,7 @@ describe('LevelGenerator', () => {
     expect(a.finishPosition).toEqual(b.finishPosition);
   });
 
-  it('generates 105 valid, non-NaN, solvable levels across all difficulties and themes', () => {
+  it('generates 126 valid, non-NaN, solvable levels across all difficulties and themes', () => {
     for (const diff of DIFFICULTIES) {
       for (const theme of ALL_THEMES) {
         const maxJump = computeMaxJumpDistance(diff, theme);
@@ -50,7 +50,8 @@ describe('LevelGenerator', () => {
               const dx = seg.samples[1].x - seg.samples[0].x;
               const dz = seg.samples[1].z - seg.samples[0].z;
               const firstYaw = Math.atan2(-dx, -dz);
-              expect(Math.abs(firstYaw - seg.startYaw)).toBeLessThan((8 * Math.PI) / 180);
+              const yawDiff = Math.abs(Math.atan2(Math.sin(firstYaw - seg.startYaw), Math.cos(firstYaw - seg.startYaw)));
+              expect(yawDiff).toBeLessThan((8 * Math.PI) / 180);
             }
             if (seg.kind === 'narrow_beam') {
               expect(seg.sampleWidths).toBeDefined();
@@ -111,6 +112,7 @@ describe('LevelGenerator', () => {
     let seesawCount = 0;
     let stomperCount = 0;
     let megaStarCount = 0;
+    let nonSplitSlowCount = 0;
     for (let lvl = 1; lvl <= 25; lvl++) {
       const def = generateLevel({ difficulty: 'medium', levelNumber: lvl, theme: 'ice' });
       megaStarCount += def.stars.filter((s) => (s.value ?? 1) > 1).length;
@@ -122,6 +124,7 @@ describe('LevelGenerator', () => {
         if (seg.obstacles.some((o) => o.kind === 'smash_stack')) smashCount++;
         if (seg.obstacles.some((o) => o.kind === 'tall_spinner')) tallCount++;
         if (seg.obstacles.some((o) => o.kind === 'stomper')) stomperCount++;
+        if (seg.kind !== 'split_path' && seg.obstacles.some((o) => o.kind === 'slow_zone')) nonSplitSlowCount++;
       }
     }
     expect(smashCount).toBeGreaterThan(0);
@@ -132,5 +135,6 @@ describe('LevelGenerator', () => {
     expect(seesawCount).toBeGreaterThan(0);
     expect(stomperCount).toBeGreaterThan(0);
     expect(megaStarCount).toBeGreaterThan(0);
+    expect(nonSplitSlowCount).toBeGreaterThan(0);
   });
 });
