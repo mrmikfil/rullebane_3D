@@ -235,6 +235,7 @@ export function generateLevel(options: {
           'trampoline_run',
           'crumble_bridge',
           'gauntlet',
+          'straight',
           'narrow_beam',
           'tilted_deck',
           'wave_hills',
@@ -896,9 +897,9 @@ export function generateLevel(options: {
       // Straight segment populated with rich obstacle variety
       const len = rng.range(15, 21);
       const seg = buildSegmentBase('straight', len, baseWidth + 0.4, 0, 0);
-      const obsRoll = s === 0 ? 0.05 : rng.next();
+      const obsRoll = s === 0 ? (levelNumber % 2 === 0 ? 0.3 : 0.05) : rng.next();
 
-      if (obsRoll < 0.24) {
+      if (obsRoll < 0.2) {
         // Bowling pins / blocks to smash!
         seg.obstacles.push({
           id: `obs_${obsIdCounter++}`,
@@ -913,9 +914,25 @@ export function generateLevel(options: {
           speed: 0,
           phase: 0,
           range: 0,
-          pinCount: difficulty === 'easy' ? 6 : 6,
+          pinCount: 6,
         });
-      } else if (obsRoll < 0.44) {
+      } else if (obsRoll < 0.42) {
+        // Smashable stacked pyramid of toy blocks / snowmen / crates!
+        seg.obstacles.push({
+          id: `obs_${obsIdCounter++}`,
+          kind: 'smash_stack',
+          position: {
+            x: seg.start.x + fBefore.x * (len * 0.52),
+            y: seg.start.y,
+            z: seg.start.z + fBefore.z * (len * 0.52),
+          },
+          yaw: seg.startYaw,
+          width: seg.width,
+          speed: 0,
+          phase: 0,
+          range: 0,
+        });
+      } else if (obsRoll < 0.56) {
         // Colorful bouncy slalom bumpers
         const count = difficulty === 'easy' ? 2 : 3;
         for (let b = 0; b < count; b++) {

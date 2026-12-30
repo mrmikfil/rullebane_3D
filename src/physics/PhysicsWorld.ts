@@ -142,6 +142,60 @@ export class PhysicsWorld {
     return entry;
   }
 
+  public addDynamicBox(
+    cx: number,
+    cy: number,
+    cz: number,
+    hx: number,
+    hy: number,
+    hz: number,
+    density = 0.48
+  ): DynamicPinEntry {
+    const body = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic()
+        .setTranslation(cx, cy, cz)
+        .setLinearDamping(0.32)
+        .setAngularDamping(0.45)
+        .setSleeping(true)
+    );
+    const collider = this.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(hx, hy, hz)
+        .setDensity(density)
+        .setFriction(0.6)
+        .setRestitution(0.22),
+      body
+    );
+    const entry: DynamicPinEntry = { body, collider, initialY: cy, knocked: false };
+    this.pins.push(entry);
+    return entry;
+  }
+
+  public addDynamicSphere(
+    cx: number,
+    cy: number,
+    cz: number,
+    radius: number,
+    density = 0.45
+  ): DynamicPinEntry {
+    const body = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic()
+        .setTranslation(cx, cy, cz)
+        .setLinearDamping(0.38)
+        .setAngularDamping(0.85)
+        .setSleeping(true)
+    );
+    const collider = this.world.createCollider(
+      RAPIER.ColliderDesc.ball(radius)
+        .setDensity(density)
+        .setFriction(0.65)
+        .setRestitution(0.2),
+      body
+    );
+    const entry: DynamicPinEntry = { body, collider, initialY: cy, knocked: false };
+    this.pins.push(entry);
+    return entry;
+  }
+
   public createBallBody(
     x: number,
     y: number,

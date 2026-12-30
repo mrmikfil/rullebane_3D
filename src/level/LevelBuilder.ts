@@ -32,7 +32,7 @@ export interface ActiveCheckpoint {
 
 export interface ActivePin {
   entry: DynamicPinEntry;
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   spawnPos: THREE.Vector3;
   knocked: boolean;
   groupId: string;
@@ -44,6 +44,7 @@ export interface PinGroup {
   knocked: number;
   strikeAwarded: boolean;
   center: THREE.Vector3;
+  label?: string;
 }
 
 export interface WindZone {
@@ -678,11 +679,10 @@ export function buildLevel(
   );
 
   const platformMat = built.trackMaterial(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: theme.platformColor,
       roughness: 0.28,
       metalness: 0.25,
-      clearcoat: 0.6,
     })
   );
 
@@ -722,13 +722,12 @@ export function buildLevel(
 
   const starGeo = built.trackGeometry(createStarGeometry(1));
   const starMat = built.trackMaterial(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0xfde047,
       emissive: 0xf59e0b,
       emissiveIntensity: 0.58,
       metalness: 0.78,
       roughness: 0.16,
-      clearcoat: 0.85,
     })
   );
   const starGlowMat = built.trackMaterial(
@@ -744,13 +743,17 @@ export function buildLevel(
 
   const bowlingPinGeo = built.trackGeometry(createBowlingPinGeometry());
   const bowlingPinMat = built.trackMaterial(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       map: textures.bowlingPinTexture,
-      roughness: 0.18,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.1,
+      roughness: 0.22,
+      metalness: 0.08,
     })
   );
+
+  // Batch ALL guardrail posts across the whole level into 1 InstancedMesh draw call!
+  const postMatrices: THREE.Matrix4[] = [];
+  const tmpPostMat4 = new THREE.Matrix4();
+  const tmpPostScale = new THREE.Vector3(1, 1, 1);
 
   const deckMatSet = [
     trackSideMat,
@@ -827,7 +830,6 @@ export function buildLevel(
       const railH = 0.88;
       const railBarGeo = built.trackGeometry(new THREE.BoxGeometry(railW, 0.26, visualLen));
       const curbGeo = built.trackGeometry(new THREE.BoxGeometry(railW + 0.08, 0.3, visualLen));
-      const postGeo = built.trackGeometry(new THREE.CylinderGeometry(0.18, 0.22, railH + 0.18, 12));
       const sides: number[] = [];
       if (guardrails === 'both' || guardrails === 'left') sides.push(-1);
       if (guardrails === 'both' || guardrails === 'right') sides.push(1);
@@ -840,7 +842,6 @@ export function buildLevel(
         const railMesh = new THREE.Mesh(railBarGeo, guardrailMat);
         railMesh.position.copy(edgeBase).addScaledVector(up, railH - 0.14);
         railMesh.quaternion.copy(q);
-        railMesh.castShadow = true;
         built.group.add(railMesh);
 
         const curbMesh = new THREE.Mesh(curbGeo, railPostMat);
@@ -852,14 +853,12 @@ export function buildLevel(
         const postCount = Math.max(2, Math.floor(length / 4.5));
         for (let pi = 0; pi <= postCount; pi++) {
           const offsetZ = -length * 0.46 + (length * 0.92 * pi) / postCount;
-          const post = new THREE.Mesh(postGeo, railPostMat);
-          post.position
-            .copy(edgeBase)
+          const postPos = edgeBase
+            .clone()
             .addScaledVector(fwd, offsetZ)
             .addScaledVector(up, railH * 0.5 + 0.05);
-          post.quaternion.copy(q);
-          post.castShadow = true;
-          built.group.add(post);
+          tmpPostMat4.compose(postPos, q, tmpPostScale);
+          postMatrices.push(tmpPostMat4.clone());
         }
 
         const colPos = edgeBase.clone().addScaledVector(up, railH * 0.5);
@@ -1349,6 +1348,17 @@ export function buildLevel(
     }
   }
 
+  // Finalize single InstancedMesh for ALL guardrail posts (huge draw-call win on iPad!)
+  if (postMatrices.length > 0) {
+    const postGeo = built.trackGeometry(new THREE.CylinderGeometry(0.18, 0.22, 1.06, 8));
+    const postsInst = new THREE.InstancedMesh(postGeo, railPostMat, postMatrices.length);
+    for (let i = 0; i < postMatrices.length; i++) {
+      postsInst.setMatrixAt(i, postMatrices[i]);
+    }
+    postsInst.instanceMatrix.needsUpdate = true;
+    built.group.add(postsInst);
+  }
+
   // Checkpoints (twin pillars + spinning energy ring)
   for (const cp of definition.checkpoints) {
     if (cp.index === 0) continue;
@@ -1362,17 +1372,29 @@ export function buildLevel(
     padMesh.receiveShadow = true;
     cpGroup.add(padMesh);
 
-    const pillarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.34, 4.6, 14));
+    const pillarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.34, 4.6, 12));
     const pillarMat = built.trackMaterial(
-      new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.25, clearcoat: 0.7 })
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.1 })
     );
+    const cpR = rightDir(cp.yaw);
     const lp = new THREE.Mesh(pillarGeo, pillarMat);
-    lp.position.set(-2.9, 2.3, 0);
-    lp.castShadow = true;
+    lp.position.set(-3.15, 2.3, 0);
     const rp = new THREE.Mesh(pillarGeo, pillarMat);
-    rp.position.set(2.9, 2.3, 0);
-    rp.castShadow = true;
+    rp.position.set(3.15, 2.3, 0);
     cpGroup.add(lp, rp);
+
+    // Solid colliders so the ball never clips through checkpoint pillars
+    for (const s of [-1, 1]) {
+      physics.addStaticCylinder(
+        cp.position.x + cpR.x * s * 3.15,
+        cp.position.y + 1.1,
+        cp.position.z + cpR.z * s * 3.15,
+        2.3,
+        0.34,
+        0.3,
+        0.25
+      );
+    }
 
     // Non-clipping ring: bottom edge sits cleanly above the 0.14 pad (2.75 - 2.35 - 0.2 = +0.20)
     const ringGeo = built.trackGeometry(new THREE.TorusGeometry(2.35, 0.2, 16, 40));
@@ -1432,6 +1454,22 @@ export function buildLevel(
   topArch.position.set(0, 6.3, 0);
   topArch.castShadow = true;
   fGroup.add(leftPillar, rightPillar, topArch);
+
+  const finR = rightDir(definition.finishYaw);
+  const finQ = yawToQuat(definition.finishYaw, 0);
+  for (const s of [-1, 1]) {
+    physics.addStaticBox(
+      fp.x + finR.x * s * 3.7,
+      fp.y + 3.1,
+      fp.z + finR.z * s * 3.7,
+      0.55,
+      3.1,
+      0.55,
+      { x: finQ.x, y: finQ.y, z: finQ.z, w: finQ.w },
+      0.3,
+      0.25
+    );
+  }
 
   const finGoalStarGeo = built.trackGeometry(createStarGeometry(1.55));
   const finGoalStarMat = built.trackMaterial(
@@ -1507,12 +1545,11 @@ export function buildLevel(
   const powGeo = built.trackGeometry(new THREE.OctahedronGeometry(0.55, 0));
   const powBubbleGeo = built.trackGeometry(new THREE.SphereGeometry(0.84, 22, 18));
   const bubbleMat = built.trackMaterial(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0xffffff,
       transparent: true,
       opacity: 0.28,
-      roughness: 0.08,
-      clearcoat: 1,
+      roughness: 0.1,
       depthWrite: false,
     })
   );
@@ -1520,13 +1557,12 @@ export function buildLevel(
     const pw = definition.powerups[i];
     const color = pw.type === 'magnet' ? 0xc084fc : pw.type === 'giant' ? 0xf97316 : 0x22d3ee;
     const mat = built.trackMaterial(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color,
         emissive: color,
         emissiveIntensity: 0.65,
         roughness: 0.16,
         metalness: 0.35,
-        clearcoat: 0.9,
       })
     );
     const g = new THREE.Group();
@@ -1779,7 +1815,7 @@ function buildObstacle(
       },
     });
   } else if (obs.kind === 'pendulum') {
-    // Tall overhead gantry arch + swinging striped wrecking ball!
+    // Tall overhead gantry arch standing cleanly OUTSIDE the track edges + zero-clipping swing arc!
     const g = new THREE.Group();
     g.position.set(obs.position.x, obs.position.y, obs.position.z);
     g.rotation.y = obs.yaw;
@@ -1787,22 +1823,39 @@ function buildObstacle(
     const frameMat = built.trackMaterial(
       new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.45, roughness: 0.35 })
     );
-    const pillarH = 7.4;
+    const pillarHalfSpan = obs.width * 0.5 + 1.35;
+    const pillarTopY = 7.4;
+    const pillarBotY = -0.8;
+    const pillarH = pillarTopY - pillarBotY;
+    const pillarCenterY = (pillarTopY + pillarBotY) * 0.5;
     const pillarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.28, 0.36, pillarH, 12));
     const lp = new THREE.Mesh(pillarGeo, frameMat);
-    lp.position.set(-obs.width * 0.5, pillarH * 0.5, 0);
+    lp.position.set(-pillarHalfSpan, pillarCenterY, 0);
     lp.castShadow = true;
     const rp = new THREE.Mesh(pillarGeo, frameMat);
-    rp.position.set(obs.width * 0.5, pillarH * 0.5, 0);
+    rp.position.set(pillarHalfSpan, pillarCenterY, 0);
     rp.castShadow = true;
-    const beamGeo = built.trackGeometry(new THREE.BoxGeometry(obs.width + 0.9, 0.52, 0.52));
+    const beamGeo = built.trackGeometry(new THREE.BoxGeometry(pillarHalfSpan * 2 + 0.9, 0.52, 0.52));
     const beam = new THREE.Mesh(beamGeo, frameMat);
-    beam.position.set(0, pillarH, 0);
+    beam.position.set(0, pillarTopY, 0);
     beam.castShadow = true;
     g.add(lp, rp, beam);
     built.group.add(g);
 
-    const pivotY = obs.position.y + pillarH;
+    // Solid cylinder colliders on both gantry pillars so the player ball can NEVER clip through them!
+    for (const s of [-1, 1]) {
+      physics.addStaticCylinder(
+        obs.position.x + r.x * s * pillarHalfSpan,
+        obs.position.y + pillarCenterY,
+        obs.position.z + r.z * s * pillarHalfSpan,
+        pillarH * 0.5,
+        0.36,
+        0.3,
+        0.3
+      );
+    }
+
+    const pivotY = obs.position.y + pillarTopY;
     const armLen = 5.95;
     const ballRadius = 1.05;
 
@@ -1815,14 +1868,14 @@ function buildObstacle(
     rod.position.y = -armLen * 0.5;
     pivotGroup.add(rod);
 
-    const sphereGeo = built.trackGeometry(new THREE.SphereGeometry(ballRadius, 24, 18));
+    const sphereGeo = built.trackGeometry(new THREE.SphereGeometry(ballRadius, 20, 16));
     const sphereMat = built.trackMaterial(
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0xef4444,
         emissive: 0x7f1d1d,
         emissiveIntensity: 0.25,
-        roughness: 0.18,
-        clearcoat: 0.9,
+        roughness: 0.22,
+        metalness: 0.15,
       })
     );
     const wreckBall = new THREE.Mesh(sphereGeo, sphereMat);
@@ -1830,15 +1883,16 @@ function buildObstacle(
     wreckBall.castShadow = true;
     pivotGroup.add(wreckBall);
 
-    // Bright yellow equatorial warning stripe on wrecking ball
-    const stripeGeo = built.trackGeometry(new THREE.TorusGeometry(ballRadius * 0.98, 0.08, 8, 24));
+    const stripeGeo = built.trackGeometry(new THREE.TorusGeometry(ballRadius * 0.98, 0.08, 8, 20));
     const stripeMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
     const stripe = new THREE.Mesh(stripeGeo, stripeMat);
     stripe.rotation.x = Math.PI / 2;
     wreckBall.add(stripe);
     built.group.add(pivotGroup);
 
-    const maxSwing = 0.78;
+    // Mathematically guarantee the wrecking ball never touches either gantry pillar!
+    const maxSafeLat = Math.max(1.2, pillarHalfSpan - ballRadius - 0.55);
+    const maxSwing = Math.min(0.68, Math.asin(Math.min(0.95, maxSafeLat / armLen)));
     const getPos = (t: number) => {
       const ang = Math.sin(t * obs.speed + obs.phase) * maxSwing;
       const lat = Math.sin(ang) * armLen;
@@ -2001,6 +2055,128 @@ function buildObstacle(
       dirZ: r.z * pushDir,
       strength: obs.speed,
     });
+  } else if (obs.kind === 'smash_stack') {
+    const groupId = obs.id;
+    const themeId = built.definition.theme;
+
+    if (themeId === 'ice') {
+      // 2 adorable smashable Snowmen ("Snemænd") standing side-by-side!
+      built.pinGroups.set(groupId, {
+        id: groupId,
+        total: 6,
+        knocked: 0,
+        strikeAwarded: false,
+        center: new THREE.Vector3(obs.position.x, obs.position.y + 1.4, obs.position.z),
+        label: '⛄ SMASH! +5 ⭐',
+      });
+      const snowMat = built.trackMaterial(
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 })
+      );
+      const coalMat = built.trackMaterial(
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 })
+      );
+      const carrotMat = built.trackMaterial(
+        new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.45 })
+      );
+      const eyeGeo = built.trackGeometry(new THREE.SphereGeometry(0.06, 6, 6));
+      const noseGeo = built.trackGeometry(new THREE.ConeGeometry(0.065, 0.28, 6));
+      const hatGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.26, 0.34, 10));
+      const brimGeo = built.trackGeometry(new THREE.CylinderGeometry(0.38, 0.38, 0.05, 10));
+
+      for (const lat of [-1.0, 1.0]) {
+        const sx = obs.position.x + r.x * lat;
+        const sz = obs.position.z + r.z * lat;
+        const tiers = [
+          { rad: 0.5, yOff: 0.5 },
+          { rad: 0.38, yOff: 1.36 },
+          { rad: 0.28, yOff: 2.0 },
+        ];
+        tiers.forEach((t, ti) => {
+          const sGeo = built.trackGeometry(new THREE.SphereGeometry(t.rad, 12, 10));
+          const mesh = new THREE.Mesh(sGeo, snowMat);
+          mesh.position.set(sx, obs.position.y + t.yOff, sz);
+          mesh.rotation.y = obs.yaw;
+          mesh.castShadow = true;
+          if (ti === 2) {
+            const le = new THREE.Mesh(eyeGeo, coalMat);
+            le.position.set(-0.1, 0.08, 0.24);
+            const re = new THREE.Mesh(eyeGeo, coalMat);
+            re.position.set(0.1, 0.08, 0.24);
+            const nose = new THREE.Mesh(noseGeo, carrotMat);
+            nose.rotation.x = Math.PI / 2;
+            nose.position.set(0, 0.0, 0.36);
+            const brim = new THREE.Mesh(brimGeo, coalMat);
+            brim.position.y = 0.25;
+            const hat = new THREE.Mesh(hatGeo, coalMat);
+            hat.position.y = 0.43;
+            mesh.add(le, re, nose, brim, hat);
+          }
+          built.group.add(mesh);
+          const entry = physics.addDynamicSphere(sx, obs.position.y + t.yOff, sz, t.rad, 0.4);
+          built.pins.push({
+            entry,
+            mesh,
+            spawnPos: new THREE.Vector3(sx, obs.position.y + t.yOff, sz),
+            knocked: false,
+            groupId,
+          });
+        });
+      }
+    } else {
+      // 3-2-1 Pyramid of 6 colorful toy blocks (or glowing sci-fi / magma crates!)
+      built.pinGroups.set(groupId, {
+        id: groupId,
+        total: 6,
+        knocked: 0,
+        strikeAwarded: false,
+        center: new THREE.Vector3(obs.position.x, obs.position.y + 1.2, obs.position.z),
+        label: '💥 SMASH! +5 ⭐',
+      });
+      const size = 0.86;
+      const boxGeo = built.trackGeometry(new THREE.BoxGeometry(size, size, size));
+      const palette =
+        themeId === 'space'
+          ? [0x22d3ee, 0xa855f7, 0x3b82f6]
+          : themeId === 'lava'
+            ? [0x44403c, 0x292524, 0xf97316]
+            : [0xef4444, 0xfacc15, 0x3b82f6, 0x22c55e, 0xf97316, 0xa855f7];
+
+      const rows = [
+        { y: size * 0.5, lats: [-size * 1.05, 0, size * 1.05] },
+        { y: size * 1.5, lats: [-size * 0.52, size * 0.52] },
+        { y: size * 2.5, lats: [0] },
+      ];
+      let idx = 0;
+      for (const row of rows) {
+        for (const lat of row.lats) {
+          const bx = obs.position.x + r.x * lat;
+          const by = obs.position.y + row.y;
+          const bz = obs.position.z + r.z * lat;
+          const c = palette[idx % palette.length];
+          const mat = built.trackMaterial(
+            new THREE.MeshStandardMaterial({
+              color: c,
+              emissive: themeId === 'space' || (themeId === 'lava' && c === 0xf97316) ? c : 0x000000,
+              emissiveIntensity: themeId === 'space' ? 0.35 : 0.25,
+              roughness: 0.35,
+            })
+          );
+          const mesh = new THREE.Mesh(boxGeo, mat);
+          mesh.position.set(bx, by, bz);
+          mesh.castShadow = true;
+          built.group.add(mesh);
+          const entry = physics.addDynamicBox(bx, by, bz, size * 0.5, size * 0.5, size * 0.5, 0.45);
+          built.pins.push({
+            entry,
+            mesh,
+            spawnPos: new THREE.Vector3(bx, by, bz),
+            knocked: false,
+            groupId,
+          });
+          idx++;
+        }
+      }
+    }
   } else if (obs.kind === 'bowling_pins') {
     const groupId = obs.id;
     built.pinGroups.set(groupId, {
@@ -2178,21 +2354,38 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void 
       new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 })
     );
     const ringCount = 18;
+    const mtnBodies = new THREE.InstancedMesh(mtnGeo, mtnMat, ringCount);
+    const mtnCapMatrices: THREE.Matrix4[] = [];
+    const tmpM = new THREE.Matrix4();
+    const tmpP = new THREE.Vector3();
+    const tmpQ = new THREE.Quaternion();
+    const tmpS = new THREE.Vector3();
+
     for (let i = 0; i < ringCount; i++) {
       const a = (i / ringCount) * Math.PI * 2;
       const dist = 165 + (i % 3) * 18;
       const hScale = 0.72 + ((i * 7) % 5) * 0.16;
-      const mg = new THREE.Group();
-      const body = new THREE.Mesh(mtnGeo, mtnMat);
-      mg.add(body);
+      const sx = 1.1 + (i % 2) * 0.35;
+      const mx = centerX + Math.cos(a) * dist;
+      const my = -28 + hScale * 14;
+      const mz = centerZ + Math.sin(a) * dist;
+      tmpM.compose(tmpP.set(mx, my, mz), tmpQ, tmpS.set(sx, hScale, 1.1));
+      mtnBodies.setMatrixAt(i, tmpM);
       if (built.definition.theme === 'ice' || i % 2 === 0) {
-        const cap = new THREE.Mesh(capGeo, capMat);
-        cap.position.y = 20.5;
-        mg.add(cap);
+        tmpM.compose(tmpP.set(mx, my + 20.5 * hScale, mz), tmpQ, tmpS.set(sx, hScale, 1.1));
+        mtnCapMatrices.push(tmpM.clone());
       }
-      mg.position.set(centerX + Math.cos(a) * dist, -28 + hScale * 14, centerZ + Math.sin(a) * dist);
-      mg.scale.set(1.1 + (i % 2) * 0.35, hScale, 1.1);
-      built.group.add(mg);
+    }
+    mtnBodies.instanceMatrix.needsUpdate = true;
+    built.group.add(mtnBodies);
+
+    if (mtnCapMatrices.length > 0) {
+      const capInst = new THREE.InstancedMesh(capGeo, capMat, mtnCapMatrices.length);
+      for (let i = 0; i < mtnCapMatrices.length; i++) {
+        capInst.setMatrixAt(i, mtnCapMatrices[i]);
+      }
+      capInst.instanceMatrix.needsUpdate = true;
+      built.group.add(capInst);
     }
   }
 
@@ -2398,32 +2591,43 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator): void 
     }
   }
 
-  // === 2. FLUFFY MULTI-PUFF CLOUDS (smooth spheres) ===
+  // === 2. FLUFFY MULTI-PUFF CLOUDS (single batched InstancedMesh = 1 draw call!) ===
   if (theme.hasClouds) {
     const cloudMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 }));
-    const puffGeo = built.trackGeometry(new THREE.SphereGeometry(2.8, 16, 12));
-    for (let i = 0; i < 14; i++) {
-      const cg = new THREE.Group();
-      const offsets: Array<[number, number, number, number]> = [
-        [0, 0, 0, 1.0],
-        [2.6, -0.35, 0.3, 0.82],
-        [-2.5, -0.4, -0.2, 0.78],
-        [1.1, 0.9, -0.3, 0.72],
-        [-1.0, 0.75, 0.25, 0.68],
-      ];
-      for (const [x, y, z, s] of offsets) {
-        const m = new THREE.Mesh(puffGeo, cloudMat);
-        m.position.set(x, y, z);
-        m.scale.setScalar(s);
-        cg.add(m);
-      }
+    const puffGeo = built.trackGeometry(new THREE.SphereGeometry(2.8, 10, 8));
+    const offsets: Array<[number, number, number, number]> = [
+      [0, 0, 0, 1.0],
+      [2.6, -0.35, 0.3, 0.82],
+      [-2.5, -0.4, -0.2, 0.78],
+      [1.1, 0.9, -0.3, 0.72],
+      [-1.0, 0.75, 0.25, 0.68],
+    ];
+    const cloudCount = 12;
+    const cloudInst = new THREE.InstancedMesh(puffGeo, cloudMat, cloudCount * offsets.length);
+    const tmpM = new THREE.Matrix4();
+    const tmpP = new THREE.Vector3();
+    const tmpQ = new THREE.Quaternion();
+    const tmpS = new THREE.Vector3();
+    let idx = 0;
+    for (let i = 0; i < cloudCount; i++) {
       const side = i % 2 === 0 ? -1 : 1;
+      const cx = centerX + side * (26 + ((i * 19) % 44));
       const cy = 14 + ((i * 7) % 16);
-      cg.position.set(centerX + side * (26 + ((i * 19) % 44)), cy, 18 - i * 16);
-      cg.scale.set(1.15 + (i % 2) * 0.35, 0.74, 0.92);
-      built.group.add(cg);
-      built.animatedProps.push({ obj: cg, baseY: cy, phase: i * 0.9, speed: 0.45, bobAmp: 0.7 });
+      const cz = 18 - i * 18;
+      const sx = 1.15 + (i % 2) * 0.35;
+      const sy = 0.74;
+      const sz = 0.92;
+      for (const [ox, oy, oz, ps] of offsets) {
+        tmpM.compose(
+          tmpP.set(cx + ox * sx, cy + oy * sy, cz + oz * sz),
+          tmpQ,
+          tmpS.set(ps * sx, ps * sy, ps * sz)
+        );
+        cloudInst.setMatrixAt(idx++, tmpM);
+      }
     }
+    cloudInst.instanceMatrix.needsUpdate = true;
+    built.group.add(cloudInst);
   }
 
   // === 3. SCULPTED STRIPED TEARDROP HOT-AIR BALLOONS ===

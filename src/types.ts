@@ -82,6 +82,7 @@ export type ObstacleKind =
   | 'wind_fan'
   | 'slow_zone'
   | 'sky_ring'
+  | 'smash_stack'
   | 'bowling_pins'
   | 'slalom_bumper';
 

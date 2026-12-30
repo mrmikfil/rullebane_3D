@@ -89,4 +89,15 @@ describe('LevelGenerator', () => {
     expect(d1.isDaily).toBe(true);
     expect(d1.dailyDate).toBe('2026-12-30');
   });
+
+  it('includes smash_stack obstacles across generated levels', () => {
+    let found = 0;
+    for (let lvl = 1; lvl <= 25; lvl++) {
+      const def = generateLevel({ difficulty: 'easy', levelNumber: lvl, theme: 'ice' });
+      for (const seg of def.segments) {
+        if (seg.obstacles.some((o) => o.kind === 'smash_stack')) found++;
+      }
+    }
+    expect(found).toBeGreaterThan(0);
+  });
 });

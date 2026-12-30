@@ -72,16 +72,25 @@ export class Game {
   private rafId: number | null = null;
   private lastFrameTime = 0;
   private fpsSmooth = 60;
+  private lowFpsTimer = 0;
+  private perfScaledDown = false;
   private hudThrottleTimer = 0;
+  private readonly isMobileOrTablet: boolean;
 
   constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.isMobileOrTablet =
+      typeof navigator !== 'undefined' &&
+      (/iPad|iPhone|iPod|Android/i.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.isMobileOrTablet, powerPreference: 'high-performance' });
+    const maxDpr = this.isMobileOrTablet ? 1.25 : 2;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = !this.isMobileOrTablet;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
@@ -264,6 +273,7 @@ export class Game {
 
   private onVisibilityChange = (): void => {
     if (document.hidden && this.state === 'PLAYING') {
+      this.sound.stopRolling();
       this.setState('PAUSED');
     }
   };
@@ -422,6 +432,7 @@ export class Game {
   private toggleMute(): void {
     this.sound.unlock();
     this.sound.muted = !this.sound.muted;
+    if (this.sound.muted) this.sound.stopRolling();
     this.profiles.data.settings.muted = this.sound.muted;
     this.profiles.save();
     if (this.state !== 'PLAYING') {
@@ -509,6 +520,7 @@ export class Game {
     const p = this.profiles.getActiveProfile();
     if (!p) return;
 
+    this.sound.stopRolling();
     this.sound.playVictory();
     this.input.rumble(0.6, 260);
     this.particles.burstConfetti(this.ball.getPosition());
@@ -578,7 +590,7 @@ export class Game {
     this.pendingJump = false;
     this.input.setTouchControlsActive(next === 'PLAYING');
     if (next !== 'PLAYING') {
-      this.sound.updateRolling(0, false, false);
+      this.sound.stopRolling();
     }
     this.ui.render(next, {
       levelComplete,
@@ -701,7 +713,7 @@ export class Game {
             this.sound.playPowerup();
             this.input.rumble(0.45, 160);
             this.particles.burstConfetti(group.center, 32);
-            this.ui.showFloatingPop('🎳 STRIKE! +5 ⭐', '#4ade80');
+            this.ui.showFloatingPop(group.label ?? '🎳 STRIKE! +5 ⭐', '#4ade80');
           }
         }
       }
@@ -846,6 +858,7 @@ export class Game {
 
     // Handle controller / keyboard UI navigation when not actively playing
     if (this.state !== 'PLAYING') {
+      this.sound.stopRolling();
       if (snap.inputMode === 'gamepad') {
         if (snap.navX !== 0 || snap.navY !== 0) {
           this.focusManager.move(snap.navX, snap.navY);
@@ -989,7 +1002,24 @@ export class Game {
       }
       this.particles.update(dt);
 
-      this.sound.updateRolling(this.ball.horizontalSpeed, this.ball.isGrounded, true);
+      // Adaptive resolution scaling for sustained low FPS (keeps iPad silky smooth!)
+      if (!this.perfScaledDown && this.fpsSmooth < 46) {
+        this.lowFpsTimer += dt;
+        if (this.lowFpsTimer > 2.5) {
+          this.perfScaledDown = true;
+          this.renderer.shadowMap.enabled = false;
+          this.renderer.setPixelRatio(1.0);
+        }
+      } else {
+        this.lowFpsTimer = 0;
+      }
+
+      // Only play rolling hum if still actively PLAYING after checkWorldInteractions!
+      this.sound.updateRolling(
+        this.ball.horizontalSpeed,
+        this.ball.isGrounded,
+        (this.state as GameState) === 'PLAYING'
+      );
     }
 
     this.hudThrottleTimer += dt;
