@@ -58,7 +58,7 @@ describe('LevelGenerator', () => {
             if (seg.kind === 'narrow_beam') {
               expect(seg.sampleWidths).toBeDefined();
               expect(seg.sampleWidths!.length).toBe(seg.samples.length);
-              expect(Math.min(...seg.sampleWidths!)).toBeGreaterThanOrEqual(1.4);
+              expect(Math.min(...seg.sampleWidths!)).toBeGreaterThanOrEqual(1.2);
               expect(Math.min(...seg.sampleWidths!)).toBeLessThan(seg.width);
             }
             if (seg.kind === 'tilted_deck') {
@@ -294,5 +294,17 @@ describe('LevelGenerator', () => {
     expect(minHpW).toBeLessThanOrEqual(3.5);
     expect(minTurnW).toBeLessThanOrEqual(3.6);
     expect(backToBackPairs).toBeGreaterThan(0);
+
+    // Hard mode must be measurably narrower than Medium mode!
+    const avgW = (diff: Difficulty) => {
+      const ds = [1, 2, 3, 4, 5].map((l) => generateLevel({ difficulty: diff, levelNumber: l, theme: 'blocks' }));
+      const ws = ds.flatMap((d) =>
+        d.segments
+          .filter((s) => s.kind !== 'start' && s.kind !== 'checkpoint' && s.kind !== 'finish')
+          .map((s) => s.width)
+      );
+      return ws.reduce((a, b) => a + b, 0) / ws.length;
+    };
+    expect(avgW('hard')).toBeLessThan(avgW('medium'));
   });
 });

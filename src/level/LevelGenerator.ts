@@ -148,16 +148,16 @@ export function generateLevel(options: {
   const maxJumpDist = computeMaxJumpDistance(difficulty, theme);
   const maxAllowedGap = difficulty === 'easy' ? maxJumpDist * 0.34 : difficulty === 'medium' ? maxJumpDist * 0.52 : maxJumpDist * 0.65;
 
-  const baseWidth = difficulty === 'easy' ? 8.6 : difficulty === 'medium' ? 5.2 : 3.6;
+  const baseWidth = difficulty === 'easy' ? 8.6 : difficulty === 'medium' ? 5.2 : 2.9;
   const varyW = (base: number, minMul = 0.85, maxMul = 1.22): number =>
     Math.max(
-      difficulty === 'easy' ? 5.2 : difficulty === 'medium' ? 3.2 : 2.3,
+      difficulty === 'easy' ? 5.2 : difficulty === 'medium' ? 3.2 : 1.95,
       base * layoutRng.range(minMul, maxMul)
     );
   const varyTurnW = (base: number): number => {
-    const minW = difficulty === 'easy' ? 4.8 : difficulty === 'medium' ? 2.5 : 1.85;
-    const tight = difficulty !== 'easy' && layoutRng.chance(0.35);
-    const mul = tight ? layoutRng.range(0.56, 0.76) : layoutRng.range(0.68, 1.2);
+    const minW = difficulty === 'easy' ? 4.8 : difficulty === 'medium' ? 2.5 : 1.65;
+    const tight = difficulty !== 'easy' && layoutRng.chance(difficulty === 'hard' ? 0.55 : 0.35);
+    const mul = tight ? layoutRng.range(0.54, 0.76) : layoutRng.range(0.68, 1.2);
     return Math.max(minW, base * mul);
   };
   const pickHalfpipeRadius = (): number =>
@@ -165,7 +165,7 @@ export function generateLevel(options: {
       ? layoutRng.range(2.1, 2.95)
       : difficulty === 'medium'
         ? layoutRng.range(1.6, 2.4)
-        : layoutRng.range(1.35, 2.05);
+        : layoutRng.range(1.2, 1.75);
   // 50% longer levels with generous scaling across level numbers!
   const segmentCount =
     difficulty === 'easy'
@@ -433,14 +433,17 @@ export function generateLevel(options: {
             'steep_hill_up',
             'steep_hill_down',
             'drop_fall',
-            'trampoline_run',
+            'crumble_bridge',
             'crumble_bridge',
             'seesaw_bridge',
+            'seesaw_bridge',
+            'gauntlet',
             'gauntlet',
             'straight',
             'straight',
-            'straight',
             'narrow_beam',
+            'narrow_beam',
+            'tilted_deck',
             'tilted_deck',
             'moving_platform_h',
             'moving_platform_v',
@@ -448,8 +451,7 @@ export function generateLevel(options: {
             'turbo_tunnel',
             'mega_ramp',
             'halfpipe',
-            'pinball_zone',
-            'split_path',
+            'gap',
             'gap',
             'bridge',
           ];
@@ -1028,7 +1030,7 @@ export function generateLevel(options: {
       } else {
         const seg = buildSegmentBase(kind, len, width, 0, safeDelta);
         // Optional standalone rotating/sliding obstacle on wider curve/turn_90 midpoints!
-        if (kind === 'turn_90' && width >= 4.0 && obsRng.chance(0.38)) {
+        if (kind === 'turn_90' && width >= 2.8 && obsRng.chance(difficulty === 'hard' ? 0.58 : 0.38)) {
           const midIdx = Math.floor(seg.samples.length / 2);
           const pPrev = seg.samples[Math.max(0, midIdx - 1)];
           const pNext = seg.samples[Math.min(seg.samples.length - 1, midIdx + 1)];
@@ -1049,7 +1051,7 @@ export function generateLevel(options: {
             },
             yaw: tYaw,
             width: ok === 'pusher_wall' ? width * 0.42 : ok === 'stomper' ? Math.min(2.4, width * 0.56) : width * 0.86,
-            speed: ok === 'stomper' ? (difficulty === 'hard' ? 2.2 : 1.7) : difficulty === 'hard' ? 1.55 : 1.1,
+            speed: ok === 'stomper' ? (difficulty === 'hard' ? 2.95 : 1.7) : difficulty === 'hard' ? 2.1 : 1.1,
             phase: obsRng.range(0, Math.PI * 2),
             range: width * 0.34,
           });
@@ -1074,7 +1076,7 @@ export function generateLevel(options: {
       } else {
         const seg = buildSegmentBase('curve', cLen, cWidth, 0, safeDelta);
         // Optional standalone rotating/sliding obstacle on wider curves!
-        if (cWidth >= 4.0 && obsRng.chance(0.38)) {
+        if (cWidth >= 2.8 && obsRng.chance(difficulty === 'hard' ? 0.58 : 0.38)) {
           const midIdx = Math.floor(seg.samples.length / 2);
           const pPrev = seg.samples[Math.max(0, midIdx - 1)];
           const pNext = seg.samples[Math.min(seg.samples.length - 1, midIdx + 1)];
@@ -1095,7 +1097,7 @@ export function generateLevel(options: {
             },
             yaw: tYaw,
             width: ok === 'pusher_wall' ? cWidth * 0.42 : ok === 'stomper' ? Math.min(2.4, cWidth * 0.56) : cWidth * 0.86,
-            speed: ok === 'stomper' ? (difficulty === 'hard' ? 2.2 : 1.7) : difficulty === 'hard' ? 1.55 : 1.1,
+            speed: ok === 'stomper' ? (difficulty === 'hard' ? 2.95 : 1.7) : difficulty === 'hard' ? 2.1 : 1.1,
             phase: obsRng.range(0, Math.PI * 2),
             range: cWidth * 0.34,
           });
@@ -1613,7 +1615,7 @@ export function generateLevel(options: {
           ? layoutRng.range(3.0, 4.4)
           : difficulty === 'medium'
             ? layoutRng.range(1.85, 2.65)
-            : layoutRng.range(1.45, 2.0);
+            : layoutRng.range(1.25, 1.65);
       const seg = buildSegmentBase('narrow_beam', len, baseWidth, 0, 0);
       seg.guardrails = 'none';
       const nSamples: Vec3[] = [];
@@ -1647,7 +1649,7 @@ export function generateLevel(options: {
       const steps = 14;
       const seg = buildSegmentBase('tilted_deck', len, varyW(baseWidth + 0.6, 0.88, 1.2), 0, 0);
       const tiltDir = rng.chance(0.5) ? 1 : -1;
-      const tiltAmp = difficulty === 'easy' ? 0.16 : difficulty === 'medium' ? 0.27 : 0.34;
+      const tiltAmp = difficulty === 'easy' ? 0.16 : difficulty === 'medium' ? 0.27 : 0.44;
       seg.guardrails = difficulty === 'easy' ? (tiltDir > 0 ? 'left' : 'right') : 'none';
 
       const tSamples: Vec3[] = [];
@@ -1732,7 +1734,7 @@ export function generateLevel(options: {
       const obsCount = len > 34 ? 3 : 2;
       const width = difficulty === 'easy' ? Math.max(varyW(baseWidth, 0.9, 1.15), 8.6) : varyW(baseWidth + 1.2, 0.9, 1.22);
       const seg = buildSegmentBase('gauntlet', len, width, 0, 0);
-      const speedMul = difficulty === 'easy' ? 0.62 : difficulty === 'medium' ? 1.05 : 1.48;
+      const speedMul = difficulty === 'easy' ? 0.62 : difficulty === 'medium' ? 1.05 : 1.95;
       const obsPool: Array<'pendulum' | 'stomper' | 'sliding_gate' | 'pusher_wall' | 'sweeper' | 'tall_spinner' | 'wind_fan'> =
         difficulty === 'easy'
           ? ['stomper', 'pendulum', 'sliding_gate', 'wind_fan', 'pusher_wall', 'sweeper']
@@ -1776,13 +1778,13 @@ export function generateLevel(options: {
                 ? 7.5
                 : difficulty === 'medium'
                   ? 12.0
-                  : 18.5
+                  : 23.5
               : okind === 'stomper'
                 ? difficulty === 'easy'
                   ? 1.35
                   : difficulty === 'medium'
                     ? 1.85
-                    : 2.35
+                    : 3.0
                 : (okind === 'sweeper' || okind === 'tall_spinner' ? 1.0 : 1.25) * speedMul,
           phase: okind === 'wind_fan' ? (obsRng.chance(0.5) ? 1 : -1) : obsRng.range(0, Math.PI * 2),
           range: seg.width * 0.34,
@@ -1829,7 +1831,7 @@ export function generateLevel(options: {
         });
       }
       // Optional solo moving obstacle well clear of the boost pad on longer ramps!
-      if (len >= 18 && obsRng.chance(0.35)) {
+      if (len >= 18 && obsRng.chance(difficulty === 'hard' ? 0.52 : 0.35)) {
         const dObs = len * 0.58;
         const ok = obsRng.pick<'sliding_gate' | 'pusher_wall' | 'pendulum'>(['sliding_gate', 'pusher_wall', 'pendulum']);
         seg.obstacles.push({
@@ -1842,7 +1844,7 @@ export function generateLevel(options: {
           },
           yaw: seg.startYaw,
           width: ok === 'pusher_wall' ? seg.width * 0.42 : seg.width,
-          speed: difficulty === 'hard' ? 1.55 : 1.15,
+          speed: difficulty === 'hard' ? 2.1 : 1.15,
           phase: obsRng.range(0, Math.PI * 2),
           range: seg.width * 0.32,
         });
@@ -1858,11 +1860,11 @@ export function generateLevel(options: {
           ? layoutRng.range(4.8, 6.4)
           : difficulty === 'medium'
             ? layoutRng.range(2.6, 3.8)
-            : layoutRng.range(1.9, 2.65);
+            : layoutRng.range(1.65, 2.25);
       const len = layoutRng.range(11, 28);
       const seg = buildSegmentBase('bridge', len, width, 0, 0);
       // Optional solo moving obstacle centered on longer bridges (before mud check!)
-      if (len >= 17 && obsRng.chance(0.32)) {
+      if (len >= 17 && obsRng.chance(difficulty === 'hard' ? 0.48 : 0.32)) {
         const ok = obsRng.pick<'sliding_gate' | 'pendulum' | 'sweeper'>(['sliding_gate', 'pendulum', 'sweeper']);
         seg.obstacles.push({
           id: `obs_${obsIdCounter++}`,
@@ -1874,7 +1876,7 @@ export function generateLevel(options: {
           },
           yaw: seg.startYaw,
           width: ok === 'sweeper' ? seg.width * 0.86 : seg.width,
-          speed: difficulty === 'hard' ? 1.5 : 1.05,
+          speed: difficulty === 'hard' ? 2.05 : 1.05,
           phase: obsRng.range(0, Math.PI * 2),
           range: seg.width * 0.32,
         });
@@ -1943,7 +1945,7 @@ export function generateLevel(options: {
     } else if (kind === 'moving_platform_h' || kind === 'moving_platform_v') {
       const axis = kind === 'moving_platform_h' ? 'horizontal' : 'vertical';
       const platLen = 7.4;
-      const platWidth = difficulty === 'medium' ? 5.6 : 4.6;
+      const platWidth = difficulty === 'medium' ? 5.6 : 3.6;
       const entryGap = 1.6;
       const exitGap = 1.6;
       const totalSpan = entryGap + platLen + exitGap;
@@ -1962,8 +1964,8 @@ export function generateLevel(options: {
         width: platWidth,
         length: platLen,
         thickness: BASE_THICKNESS,
-        amplitude: axis === 'horizontal' ? (difficulty === 'hard' ? 3.2 : 2.3) : 1.7,
-        speed: difficulty === 'hard' ? 1.35 : 0.95,
+        amplitude: axis === 'horizontal' ? (difficulty === 'hard' ? 4.1 : 2.3) : difficulty === 'hard' ? 2.2 : 1.7,
+        speed: difficulty === 'hard' ? 1.85 : 0.95,
         phase: rng.range(0, Math.PI * 2),
       };
       addStar({
@@ -2313,7 +2315,7 @@ export function generateLevel(options: {
             position: { x: seg.start.x + fBefore.x * d, y: seg.start.y, z: seg.start.z + fBefore.z * d },
             yaw: seg.startYaw,
             width: Math.min(2.6, seg.width * 0.56),
-            speed: difficulty === 'hard' ? 2.35 : 1.85,
+            speed: difficulty === 'hard' ? 2.95 : 1.85,
             phase: pi * 0.5 + obsRng.range(0, 0.25),
             range: seg.width,
           });
@@ -2329,7 +2331,7 @@ export function generateLevel(options: {
           },
           yaw: seg.startYaw,
           width: seg.width * 0.86,
-          speed: difficulty === 'hard' ? 1.75 : 1.15,
+          speed: difficulty === 'hard' ? 2.1 : 1.15,
           phase: obsRng.range(0, Math.PI * 2),
           range: 0,
         });
@@ -2344,7 +2346,7 @@ export function generateLevel(options: {
           },
           yaw: seg.startYaw,
           width: seg.width,
-          speed: difficulty === 'hard' ? 1.65 : 1.2,
+          speed: difficulty === 'hard' ? 2.05 : 1.2,
           phase: obsRng.range(0, Math.PI * 2),
           range: seg.width * 0.34,
         });
@@ -2355,7 +2357,7 @@ export function generateLevel(options: {
           position: { x: seg.start.x + fBefore.x * (len * 0.5), y: seg.start.y + 0.9, z: seg.start.z + fBefore.z * (len * 0.5) },
           yaw: seg.startYaw,
           width: seg.width * 0.42,
-          speed: difficulty === 'hard' ? 1.7 : 1.1,
+          speed: difficulty === 'hard' ? 2.1 : 1.1,
           phase: obsRng.range(0, Math.PI * 2),
           range: seg.width * 0.28,
         });

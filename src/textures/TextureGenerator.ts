@@ -25,6 +25,40 @@ function finalizeTexture(
   return tex;
 }
 
+function finalizePixelTexture(
+  canvas: HTMLCanvasElement,
+  repeatX = 1,
+  repeatY = 1
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestMipmapLinearFilter;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export interface MinecraftBlockTextures {
+  grassTop: THREE.CanvasTexture;
+  grassSide: THREE.CanvasTexture;
+  dirt: THREE.CanvasTexture;
+  cobble: THREE.CanvasTexture;
+  oakLog: THREE.CanvasTexture;
+  oakPlanks: THREE.CanvasTexture;
+  oakLeaves: THREE.CanvasTexture;
+  spruceLeaves: THREE.CanvasTexture;
+  tntSide: THREE.CanvasTexture;
+  tntTop: THREE.CanvasTexture;
+  diamondOre: THREE.CanvasTexture;
+  goldOre: THREE.CanvasTexture;
+  creeperFace: THREE.CanvasTexture;
+  creeperBody: THREE.CanvasTexture;
+}
+
 export class TextureGenerator {
   private readonly lowPower: boolean;
   private ballMatCache = new Map<BallSkinId, THREE.MeshStandardMaterial>();
@@ -34,6 +68,7 @@ export class TextureGenerator {
   private skyTexCache = new Map<ThemeId, THREE.CanvasTexture>();
   private slowZoneTexCache = new Map<ThemeId, THREE.CanvasTexture>();
   private bridgeTexCache = new Map<ThemeId, THREE.CanvasTexture>();
+  private mcBlocksCache: MinecraftBlockTextures | null = null;
   private envRT: THREE.WebGLRenderTarget | null = null;
 
   public readonly shadowTexture: THREE.CanvasTexture;
@@ -371,7 +406,167 @@ export class TextureGenerator {
     } else {
       return this.woodBridgeTexture;
     }
-    return finalizeTexture(canvas, 1, 1, true);
+    return theme === 'blocks'
+      ? finalizePixelTexture(canvas, 1, 1)
+      : finalizeTexture(canvas, 1, 1, true);
+  }
+
+  /** Crisp 16x16 NearestFilter authentic Minecraft pixel-art block textures! */
+  public getMinecraftBlockTextures(): MinecraftBlockTextures {
+    if (this.mcBlocksCache) return this.mcBlocksCache;
+    const mk16 = (draw: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture => {
+      const [c, ctx] = makeCanvas(16, 16);
+      draw(ctx);
+      return finalizePixelTexture(c, 1, 1);
+    };
+    const pxGrid = (ctx: CanvasRenderingContext2D, cols: string[], seed = 1) => {
+      for (let r = 0; r < 16; r++) {
+        for (let c = 0; c < 16; c++) {
+          ctx.fillStyle = cols[(r * 13 + c * 7 + (r ^ c) * 3 + seed) % cols.length];
+          ctx.fillRect(c, r, 1, 1);
+        }
+      }
+    };
+    const dirtCols = ['#866043', '#735035', '#966d4e', '#593d29', '#7b5539'];
+    const grassCols = ['#5d9c30', '#6ba836', '#4f8728', '#78b83f', '#487c24'];
+    const stoneCols = ['#7f7f7f', '#727272', '#8e8e8e', '#636363', '#999999'];
+
+    const grassTop = mk16((ctx) => pxGrid(ctx, grassCols, 3));
+    const dirt = mk16((ctx) => pxGrid(ctx, dirtCols, 5));
+    const grassSide = mk16((ctx) => {
+      pxGrid(ctx, dirtCols, 7);
+      for (let c = 0; c < 16; c++) {
+        const drop = 2 + ((c * 5 + 3) % 4);
+        for (let r = 0; r < drop; r++) {
+          ctx.fillStyle = grassCols[(c * 3 + r * 5) % grassCols.length];
+          ctx.fillRect(c, r, 1, 1);
+        }
+        // Subtle darker pixel shadow right below hanging grass edge
+        if (drop < 16) {
+          ctx.fillStyle = '#4a311e';
+          ctx.fillRect(c, drop, 1, 1);
+        }
+      }
+    });
+    const cobble = mk16((ctx) => {
+      pxGrid(ctx, stoneCols, 2);
+      ctx.fillStyle = '#4a4a4a';
+      ctx.fillRect(0, 0, 16, 1);
+      ctx.fillRect(0, 5, 16, 1);
+      ctx.fillRect(0, 10, 16, 1);
+      ctx.fillRect(0, 15, 16, 1);
+      for (const [x, y, h] of [[4, 0, 5], [11, 0, 5], [2, 5, 5], [8, 5, 5], [14, 5, 5], [5, 10, 6], [12, 10, 6]]) {
+        ctx.fillRect(x, y, 1, h);
+      }
+      ctx.fillStyle = '#adadad';
+      ctx.fillRect(1, 1, 2, 1);
+      ctx.fillRect(6, 6, 2, 1);
+      ctx.fillRect(9, 11, 2, 1);
+    });
+    const oakLog = mk16((ctx) => {
+      const barks = ['#6b4e2f', '#573e24', '#7a5a36', '#4a331d'];
+      for (let c = 0; c < 16; c++) {
+        for (let r = 0; r < 16; r++) {
+          ctx.fillStyle = barks[(c * 5 + Math.floor(r / 3)) % barks.length];
+          ctx.fillRect(c, r, 1, 1);
+        }
+      }
+      ctx.fillStyle = '#3c2916';
+      ctx.fillRect(3, 2, 1, 6);
+      ctx.fillRect(9, 5, 1, 8);
+      ctx.fillRect(13, 1, 1, 7);
+    });
+    const oakPlanks = mk16((ctx) => {
+      const pl = ['#a8804c', '#b58d58', '#997240', '#bd955f'];
+      pxGrid(ctx, pl, 9);
+      ctx.fillStyle = '#6b4d29';
+      for (const y of [0, 4, 8, 12]) ctx.fillRect(0, y, 16, 1);
+      ctx.fillRect(7, 0, 1, 4);
+      ctx.fillRect(3, 4, 1, 4);
+      ctx.fillRect(11, 8, 1, 4);
+      ctx.fillRect(5, 12, 1, 4);
+    });
+    const oakLeaves = mk16((ctx) => {
+      pxGrid(ctx, ['#3a6e22', '#2d591a', '#48822b', '#224513', '#528f33'], 11);
+    });
+    const spruceLeaves = mk16((ctx) => {
+      pxGrid(ctx, ['#2c4f3d', '#1f3b2d', '#37614c', '#182e23'], 13);
+    });
+    const tntSide = mk16((ctx) => {
+      // Iconic Minecraft TNT stripes
+      for (let c = 0; c < 16; c++) {
+        ctx.fillStyle = c % 2 === 0 ? '#dc2626' : '#b91c1c';
+        ctx.fillRect(c, 0, 1, 5);
+        ctx.fillRect(c, 11, 1, 5);
+        ctx.fillStyle = c % 2 === 0 ? '#991b1b' : '#7f1d1d';
+        ctx.fillRect(c, 4, 1, 1);
+        ctx.fillRect(c, 11, 1, 1);
+      }
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(0, 5, 16, 6);
+      // Crisp pixel "TNT" letters in black
+      ctx.fillStyle = '#0f172a';
+      // T
+      ctx.fillRect(1, 6, 3, 1); ctx.fillRect(2, 6, 1, 4);
+      // N
+      ctx.fillRect(6, 6, 1, 4); ctx.fillRect(7, 7, 1, 1); ctx.fillRect(8, 8, 1, 1); ctx.fillRect(9, 6, 1, 4);
+      // T
+      ctx.fillRect(12, 6, 3, 1); ctx.fillRect(13, 6, 1, 4);
+    });
+    const tntTop = mk16((ctx) => {
+      pxGrid(ctx, ['#dc2626', '#991b1b', '#b91c1c', '#7f1d1d'], 4);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(6, 6, 4, 4);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(7, 7, 2, 2);
+    });
+    const diamondOre = mk16((ctx) => {
+      pxGrid(ctx, stoneCols, 8);
+      for (const [x, y] of [[3, 3], [4, 3], [4, 4], [10, 4], [11, 4], [11, 5], [5, 10], [6, 10], [5, 11], [11, 11], [12, 11]]) {
+        ctx.fillStyle = (x + y) % 2 === 0 ? '#22d3ee' : '#a5f3fc';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    });
+    const goldOre = mk16((ctx) => {
+      pxGrid(ctx, stoneCols, 12);
+      for (const [x, y] of [[2, 4], [3, 4], [3, 5], [9, 3], [10, 3], [10, 4], [6, 9], [7, 9], [7, 10], [11, 11], [12, 11]]) {
+        ctx.fillStyle = (x + y) % 2 === 0 ? '#facc15' : '#fef08a';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    });
+    const creeperBody = mk16((ctx) => {
+      pxGrid(ctx, ['#4ade80', '#22c55e', '#16a34a', '#86efac', '#15803d'], 15);
+    });
+    const creeperFace = mk16((ctx) => {
+      pxGrid(ctx, ['#4ade80', '#22c55e', '#16a34a', '#86efac'], 17);
+      ctx.fillStyle = '#090d0b';
+      // Eyes
+      ctx.fillRect(2, 4, 4, 4);
+      ctx.fillRect(10, 4, 4, 4);
+      // Nose & unmistakable frown
+      ctx.fillRect(6, 8, 4, 2);
+      ctx.fillRect(4, 10, 8, 2);
+      ctx.fillRect(4, 12, 2, 3);
+      ctx.fillRect(10, 12, 2, 3);
+    });
+
+    this.mcBlocksCache = {
+      grassTop,
+      grassSide,
+      dirt,
+      cobble,
+      oakLog,
+      oakPlanks,
+      oakLeaves,
+      spruceLeaves,
+      tntSide,
+      tntTop,
+      diamondOre,
+      goldOre,
+      creeperFace,
+      creeperBody,
+    };
+    return this.mcBlocksCache;
   }
 
   private createSlowZoneTexture(theme: ThemeId): THREE.CanvasTexture {
@@ -935,27 +1130,35 @@ export class TextureGenerator {
     const [canvas, ctx] = makeCanvas(512, 512);
 
     if (theme === 'blocks') {
-      // Iconic Minecraft-style blocky 16x16 pixel grass with cobblestone borders & gold-block dashes!
+      // Authentic Minecraft 16x16 pixel grass block top with cobblestone borders & dirt/oak path dashes!
       const px = 32;
-      const greens = ['#4ade80', '#22c55e', '#16a34a', '#15803d', '#65a30d', '#3cb043'];
-      const stones = ['#94a3b8', '#64748b', '#cbd5e1', '#475569'];
+      const greens = ['#5d9c30', '#6ba836', '#4f8728', '#78b83f', '#487c24'];
+      const stones = ['#7f7f7f', '#6b6b6b', '#949494', '#545454'];
+      const path = ['#b8945f', '#a6824e', '#c7a36c', '#947343'];
       for (let row = 0; row < 16; row++) {
         for (let col = 0; col < 16; col++) {
           if (col === 0 || col === 15) {
-            ctx.fillStyle = stones[(row * 3 + col * 7) % stones.length];
+            ctx.fillStyle = stones[(row * 5 + col * 7) % stones.length];
+            ctx.fillRect(col * px, row * px, px, px);
+            if (row % 4 === 0) {
+              ctx.fillStyle = '#404040';
+              ctx.fillRect(col * px, row * px, px, 4);
+            }
           } else if ((col === 7 || col === 8) && ((row >= 1 && row <= 5) || (row >= 9 && row <= 13))) {
-            ctx.fillStyle = row % 2 === 0 ? '#fde047' : '#facc15';
+            ctx.fillStyle = path[(row * 3 + col * 5) % path.length];
+            ctx.fillRect(col * px, row * px, px, px);
           } else {
-            ctx.fillStyle = greens[(row * 11 + col * 7 + (row ^ col)) % greens.length];
+            ctx.fillStyle = greens[(row * 13 + col * 7 + (row ^ col) * 3) % greens.length];
+            ctx.fillRect(col * px, row * px, px, px);
           }
-          ctx.fillRect(col * px, row * px, px, px);
         }
       }
-      for (const [fc, fr, petal] of [[2, 3, '#ef4444'], [13, 6, '#ffffff'], [3, 11, '#fde047'], [12, 13, '#f472b6']] as Array<[number, number, string]>) {
+      // Iconic tiny Minecraft poppy & dandelion pixel flowers along the edges
+      for (const [fc, fr, petal] of [[2, 3, '#dc2626'], [13, 6, '#facc15'], [3, 11, '#dc2626'], [12, 13, '#f8fafc']] as Array<[number, number, string]>) {
+        ctx.fillStyle = '#2d591a';
+        ctx.fillRect(fc * px + 12, fr * px + 16, 8, 12);
         ctx.fillStyle = petal;
-        ctx.fillRect(fc * px + 6, fr * px + 6, 18, 18);
-        ctx.fillStyle = '#fef08a';
-        ctx.fillRect(fc * px + 11, fr * px + 11, 8, 8);
+        ctx.fillRect(fc * px + 8, fr * px + 6, 16, 12);
       }
     } else if (theme === 'grass') {
       const g = ctx.createLinearGradient(0, 0, 512, 0);
@@ -1122,7 +1325,9 @@ export class TextureGenerator {
       ctx.fillRect(490, 0, 22, 512);
     }
 
-    return finalizeTexture(canvas, 1, 1, true);
+    return theme === 'blocks'
+      ? finalizePixelTexture(canvas, 1, 1)
+      : finalizeTexture(canvas, 1, 1, true);
   }
 
   private createTrackBumpTexture(theme: ThemeId): THREE.CanvasTexture {
@@ -1161,16 +1366,17 @@ export class TextureGenerator {
   private createSideTexture(theme: ThemeId): THREE.CanvasTexture {
     const [canvas, ctx] = makeCanvas(256, 128);
     if (theme === 'blocks') {
-      // Iconic Minecraft grass-block side: pixel dirt + stone pebbles + hanging pixel grass teeth!
+      // Authentic Minecraft grass-block side: earthy pixel dirt + hanging pixel grass teeth + shadow!
       const px = 16;
-      const dirt = ['#784c29', '#6b4222', '#875732', '#5c381c'];
+      const dirt = ['#866043', '#735035', '#966d4e', '#593d29'];
+      const greens = ['#5d9c30', '#6ba836', '#4f8728', '#78b83f'];
       for (let row = 0; row < 8; row++) {
         for (let col = 0; col < 16; col++) {
-          const grassDepth = row < 1 || (row === 1 && (col * 3 + 1) % 5 < 3) || (row === 2 && col % 4 === 1);
-          if (grassDepth) {
-            ctx.fillStyle = row === 0 && col % 2 === 0 ? '#4ade80' : '#22c55e';
-          } else if (row >= 6 && (col * 5 + row) % 4 === 0) {
-            ctx.fillStyle = '#64748b';
+          const gDepth = 1 + ((col * 5 + 3) % 3);
+          if (row < gDepth) {
+            ctx.fillStyle = greens[(row * 5 + col * 3) % greens.length];
+          } else if (row === gDepth) {
+            ctx.fillStyle = '#4a311e';
           } else {
             ctx.fillStyle = dirt[(row * 5 + col * 3) % dirt.length];
           }
@@ -1221,7 +1427,9 @@ export class TextureGenerator {
       ctx.fillStyle = '#dc2626';
       ctx.fillRect(0, 56, 256, 14);
     }
-    return finalizeTexture(canvas, 2, 1, true);
+    return theme === 'blocks'
+      ? finalizePixelTexture(canvas, 2, 1)
+      : finalizeTexture(canvas, 2, 1, true);
   }
 
   private createSkyTexture(theme: ThemeId): THREE.CanvasTexture {

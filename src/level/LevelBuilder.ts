@@ -451,19 +451,20 @@ export class BuiltLevel {
   public updateSeesaws(ballPos: Vec3, dt: number): void {
     for (const s of this.seesaws) {
       const dx = ballPos.x - s.pivotPos.x;
-      const dy = ballPos.y - s.pivotPos.y;
       const dz = ballPos.z - s.pivotPos.z;
       const along = dx * s.fwdX + dz * s.fwdZ;
       const lat = dx * s.rightX + dz * s.rightZ;
 
       let accel: number;
-      if (Math.abs(along) <= s.halfLength + 0.55 && Math.abs(lat) <= s.halfWidth + 0.55 && Math.abs(dy) < 4.8) {
-        // Weighty, smooth leverage torque so seesaws tilt deliberately and stay readable!
+      const surfaceY = s.pivotPos.y - along * Math.sin(s.angle);
+      const touchingSurface = ballPos.y <= surfaceY + 0.98 && ballPos.y >= surfaceY - 1.1;
+      if (Math.abs(along) <= s.halfLength + 0.25 && Math.abs(lat) <= s.halfWidth + 0.25 && touchingSurface) {
+        // Weighty, smooth leverage torque ONLY when actually contacting the seesaw surface!
         const normPos = Math.max(-1, Math.min(1, along / s.halfLength));
-        const torque = normPos * (s.maxAngle > 0.6 ? 11.5 : s.maxAngle > 0.45 ? 8.8 : 6.2);
+        const torque = normPos * (s.maxAngle > 0.65 ? 11.5 : s.maxAngle > 0.45 ? 8.8 : 6.2);
         accel = torque - s.angVel * 3.8 - s.angle * 1.4;
       } else {
-        // Smooth gentle return spring when the ball is off the seesaw
+        // Smooth gentle return spring when the ball is off or jumping over the seesaw
         accel = -s.angle * 3.4 - s.angVel * 3.2;
       }
 
@@ -2097,7 +2098,7 @@ export function buildLevel(
           ? 1.25
           : definition.difficulty === 'medium'
             ? 0.78
-            : 0.48;
+            : 0.3;
       const tileGeo = built.trackGeometry(new THREE.BoxGeometry(tileW, seg.thickness, tileLen));
       const q = yawToQuat(seg.startYaw, 0);
 
@@ -2171,7 +2172,7 @@ export function buildLevel(
       const endGap = definition.difficulty === 'easy' ? 0.55 : definition.difficulty === 'medium' ? 0.95 : 1.2;
       const plankLen = Math.max(7.2, seg.length - endGap * 2);
       const seesawMaxAngle =
-        definition.difficulty === 'easy' ? 0.36 : definition.difficulty === 'medium' ? 0.56 : 0.68;
+        definition.difficulty === 'easy' ? 0.36 : definition.difficulty === 'medium' ? 0.56 : 0.72;
       const plankH = 0.7;
       const pivotX = seg.mid.x;
       const pivotY = seg.mid.y - plankH * 0.5;
@@ -2613,7 +2614,7 @@ export function buildLevel(
     }
 
     for (const obs of seg.obstacles) {
-      buildObstacle(obs, built, physics, textures, theme.accentColor, boostMat, jumpPadMat, bowlingPinGeo, bowlingPinMat);
+      buildObstacle(obs, built, physics, textures, theme.accentColor, boostMat, jumpPadMat, bowlingPinGeo, bowlingPinMat, seg.width);
     }
   }
 
@@ -2986,7 +2987,8 @@ function buildObstacle(
   boostMat: THREE.Material,
   jumpPadMat: THREE.Material,
   bowlingPinGeo: THREE.BufferGeometry,
-  bowlingPinMat: THREE.Material
+  bowlingPinMat: THREE.Material,
+  segWidth = 6.0
 ): void {
   const f = forwardDir(obs.yaw);
   const r = rightDir(obs.yaw);
@@ -3213,37 +3215,55 @@ function buildObstacle(
       },
     });
   } else if (obs.kind === 'stomper') {
-    // Telegraphing vertical slamming piston with warning ring & safe wide gantry pillars!
-    const rad = Math.max(0.95, obs.width * 0.45);
+    // Grounded hydraulic slamming piston with telescoping steel shaft & deck-bolted gantry pillars!
+    const rad = Math.min(Math.max(0.75, obs.width * 0.44), Math.max(0.72, segWidth * 0.36));
     const pistonH = 2.6;
     const baseY = obs.position.y;
-    const frameHalfSpan = Math.max(obs.range * 0.5 + 1.25, rad + 1.8);
+    const frameHalfSpan = Math.max(rad + 0.36, Math.min(segWidth * 0.47, Math.max(obs.range * 0.5, rad + 0.45)));
     const topY = 6.2;
 
     const frameMat = built.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.45, roughness: 0.38 })
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.48, roughness: 0.36 })
+    );
+    const steelShaftMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.78, roughness: 0.2 })
     );
     const g = new THREE.Group();
     g.position.set(obs.position.x, baseY, obs.position.z);
     g.rotation.y = obs.yaw;
-    const pillarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.32, topY + 0.8, 10));
-    const beamGeo = built.trackGeometry(new THREE.BoxGeometry(frameHalfSpan * 2 + 0.6, 0.44, 0.48));
-    const lp = new THREE.Mesh(pillarGeo, frameMat);
-    lp.position.set(-frameHalfSpan, (topY - 0.8) * 0.5, 0);
-    const rp = new THREE.Mesh(pillarGeo, frameMat);
-    rp.position.set(frameHalfSpan, (topY - 0.8) * 0.5, 0);
+    const pillarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.22, 0.28, topY, 10));
+    const footGeo = built.trackGeometry(new THREE.BoxGeometry(0.72, 0.22, 0.72));
+    const beamGeo = built.trackGeometry(new THREE.BoxGeometry(frameHalfSpan * 2 + 0.65, 0.48, 0.58));
+    for (const sx of [-frameHalfSpan, frameHalfSpan]) {
+      const p = new THREE.Mesh(pillarGeo, frameMat);
+      p.position.set(sx, topY * 0.5, 0);
+      const foot = new THREE.Mesh(footGeo, frameMat);
+      foot.position.set(sx, 0.11, 0);
+      g.add(p, foot);
+    }
     const beam = new THREE.Mesh(beamGeo, frameMat);
     beam.position.set(0, topY, 0);
-    g.add(lp, rp, beam);
+    // Overhead hydraulic cylinder housing mounted cleanly under the gantry beam
+    const cylHousing = new THREE.Mesh(
+      built.trackGeometry(new THREE.CylinderGeometry(0.54, 0.6, 1.35, 14)),
+      frameMat
+    );
+    cylHousing.position.set(0, topY - 0.55, 0);
+    const capTop = new THREE.Mesh(
+      built.trackGeometry(new THREE.CylinderGeometry(0.62, 0.62, 0.24, 14)),
+      built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.3, metalness: 0.3 }))
+    );
+    capTop.position.set(0, topY + 0.25, 0);
+    g.add(beam, cylHousing, capTop);
     built.group.add(g);
 
     for (const s of [-1, 1]) {
       physics.addStaticCylinder(
         obs.position.x + r.x * s * frameHalfSpan,
-        baseY + (topY - 0.8) * 0.5,
+        baseY + topY * 0.5,
         obs.position.z + r.z * s * frameHalfSpan,
-        (topY + 0.8) * 0.5,
-        0.32,
+        topY * 0.5,
+        0.28,
         0.3,
         0.3
       );
@@ -3280,7 +3300,13 @@ function buildObstacle(
     const botStripe = new THREE.Mesh(stripeGeo, stripeMat);
     botStripe.position.y = -pistonH * 0.5 + 0.2;
     const midStripe = new THREE.Mesh(stripeGeo, stripeMat);
-    piston.add(botStripe, midStripe);
+    // Gleaming telescoping steel hydraulic rod connecting drum straight up into overhead cylinder housing!
+    const shaft = new THREE.Mesh(
+      built.trackGeometry(new THREE.CylinderGeometry(0.28, 0.28, 5.2, 12)),
+      steelShaftMat
+    );
+    shaft.position.y = pistonH * 0.5 + 2.55;
+    piston.add(botStripe, midStripe, shaft);
     piston.castShadow = true;
     built.group.add(piston);
 
@@ -4367,13 +4393,37 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
 
   // === 1B. AUTHENTIC MINECRAFT-INSPIRED VOXEL WORLD ("Klodser") ===
   if (built.definition.theme === 'blocks') {
-    // Classic stepped voxel mountain ring around horizonDist
+    const mc = textures.getMinecraftBlockTextures();
+    const mkMat = (map: THREE.CanvasTexture, roughness = 0.88) =>
+      built.trackMaterial(new THREE.MeshStandardMaterial({ map, roughness }));
+
+    const vStoneMat = mkMat(mc.cobble, 0.92);
+    const vDirtMat = mkMat(mc.dirt, 0.92);
+    const vGrassTopMat = mkMat(mc.grassTop, 0.86);
+    const vGrassSideMat = mkMat(mc.grassSide, 0.88);
+    const vGrassBlockMats = [vGrassSideMat, vGrassSideMat, vGrassTopMat, vDirtMat, vGrassSideMat, vGrassSideMat];
+    const vLogMat = mkMat(mc.oakLog, 0.9);
+    const vPlankMat = mkMat(mc.oakPlanks, 0.86);
+    const vLeafMat = mkMat(mc.oakLeaves, 0.82);
+    const vSpruceMat = mkMat(mc.spruceLeaves, 0.84);
+    const vTntSideMat = mkMat(mc.tntSide, 0.82);
+    const vTntTopMat = mkMat(mc.tntTop, 0.82);
+    const vTntMats = [vTntSideMat, vTntSideMat, vTntTopMat, vTntTopMat, vTntSideMat, vTntSideMat];
+    const vDiamondMat = mkMat(mc.diamondOre, 0.72);
+    const vGoldMat = mkMat(mc.goldOre, 0.72);
+    const vCreeperBodyMat = mkMat(mc.creeperBody, 0.8);
+    const vCreeperFaceMat = mkMat(mc.creeperFace, 0.8);
+    const vCreeperHeadMats = [
+      vCreeperBodyMat, vCreeperBodyMat, vCreeperBodyMat, vCreeperBodyMat, vCreeperFaceMat, vCreeperBodyMat,
+    ];
+    const vGlowMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
+    const vFlameMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+
+    // Classic stepped Minecraft voxel mountain ring using crisp cobblestone & grass!
     const voxelGeo = built.trackGeometry(new THREE.BoxGeometry(24, 18, 24));
-    const vStoneMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.9 }));
-    const vGrassMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.8 }));
     const ringCount = 14;
     const baseInst = new THREE.InstancedMesh(voxelGeo, vStoneMat, ringCount);
-    const capInst = new THREE.InstancedMesh(voxelGeo, vGrassMat, ringCount);
+    const capInst = new THREE.InstancedMesh(voxelGeo, vGrassTopMat, ringCount);
     const tmpM = new THREE.Matrix4();
     const tmpP = new THREE.Vector3();
     const tmpQ = new THREE.Quaternion();
@@ -4400,7 +4450,7 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
     built.group.add(baseInst, capInst);
 
     // Classic flat white Minecraft blocky clouds!
-    const bCloudGeo = built.trackGeometry(new THREE.BoxGeometry(14, 2.2, 10));
+    const bCloudGeo = built.trackGeometry(new THREE.BoxGeometry(16, 2.2, 11));
     const bCloudMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.92 }));
     const bcCount = 14;
     const bcInst = new THREE.InstancedMesh(bCloudGeo, bCloudMat, bcCount);
@@ -4413,43 +4463,51 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
         cx += side * 28;
         cz += 18;
       }
-      tmpM.compose(tmpP.set(cx, cy, cz), tmpQ, tmpS.set(1 + (i % 2) * 0.5, 1, 1));
+      tmpM.compose(tmpP.set(cx, cy, cz), tmpQ, tmpS.set(1 + (i % 2) * 0.55, 1, 1));
       bcInst.setMatrixAt(i, tmpM);
     }
     bcInst.instanceMatrix.needsUpdate = true;
     built.group.add(bcInst);
 
-    // Glowing square yellow pixel sun!
-    const sqSunGeo = built.trackGeometry(new THREE.BoxGeometry(18, 18, 2));
-    const sqSunMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfef08a }));
-    const sqSun = new THREE.Mesh(sqSunGeo, sqSunMat);
+    // Iconic glowing square Minecraft pixel sun with soft outer halo!
+    const sqHalo = new THREE.Mesh(
+      built.trackGeometry(new THREE.BoxGeometry(24, 24, 1.4)),
+      built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.35 }))
+    );
+    const sqSun = new THREE.Mesh(
+      built.trackGeometry(new THREE.BoxGeometry(16, 16, 2.0)),
+      built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfef9c3 }))
+    );
+    sqHalo.position.set(centerX - 52, maxTrackY + 54, centerZ - (maxTrackRadius + 91));
     sqSun.position.set(centerX - 52, maxTrackY + 54, centerZ - (maxTrackRadius + 90));
-    built.group.add(sqSun);
+    built.group.add(sqHalo, sqSun);
 
     // Soft blocky sky sea underneath
     const vSeaGeo = built.trackGeometry(new THREE.PlaneGeometry(460, 460));
     vSeaGeo.rotateX(-Math.PI / 2);
-    const vSeaMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xdbeafe, transparent: true, opacity: 0.65 }));
+    const vSeaMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xdbeafe, transparent: true, opacity: 0.55 }));
     const vSea = new THREE.Mesh(vSeaGeo, vSeaMat);
     vSea.position.set(centerX, minTrackY - 30, centerZ);
     built.group.add(vSea);
 
-    // Blocky floating voxel islands with Minecraft oak trees, spruce trees & watchtowers!
-    const iTopGeo = built.trackGeometry(new THREE.BoxGeometry(9, 1.8, 9));
-    const iMidGeo = built.trackGeometry(new THREE.BoxGeometry(7, 3.0, 7));
+    // 5 authentic Minecraft floating islands: Oak+Torch, TNT+Ore, Creeper, Cottage, Spruce+Diamond!
+    const iTopGeo = built.trackGeometry(new THREE.BoxGeometry(9, 2.2, 9));
+    const iMidGeo = built.trackGeometry(new THREE.BoxGeometry(7, 2.8, 7));
     const iBotGeo = built.trackGeometry(new THREE.BoxGeometry(4.5, 2.5, 4.5));
-    const vTrunkGeo = built.trackGeometry(new THREE.BoxGeometry(1.4, 4.5, 1.4));
-    const vLeafBotGeo = built.trackGeometry(new THREE.BoxGeometry(5.0, 2.2, 5.0));
-    const vLeafTopGeo = built.trackGeometry(new THREE.BoxGeometry(3.2, 1.8, 3.2));
-    const vTowerGeo = built.trackGeometry(new THREE.BoxGeometry(4.2, 6.2, 4.2));
-    const vWinGeo = built.trackGeometry(new THREE.BoxGeometry(1.1, 1.1, 4.35));
+    const vBlockGeo = built.trackGeometry(new THREE.BoxGeometry(2.2, 2.2, 2.2));
+    const vTrunkGeo = built.trackGeometry(new THREE.BoxGeometry(1.5, 4.6, 1.5));
+    const vLeafBotGeo = built.trackGeometry(new THREE.BoxGeometry(5.6, 2.2, 5.6));
+    const vLeafTopGeo = built.trackGeometry(new THREE.BoxGeometry(3.4, 1.8, 3.4));
+    const torchStickGeo = built.trackGeometry(new THREE.BoxGeometry(0.32, 1.35, 0.32));
+    const torchHeadGeo = built.trackGeometry(new THREE.BoxGeometry(0.42, 0.42, 0.42));
 
-    const vDirtMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x784c29, roughness: 0.9 }));
-    const vLogMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x5c381c, roughness: 0.88 }));
-    const vBirchMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.8 }));
-    const vLeafMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.78 }));
-    const vSpruceMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.8 }));
-    const vGlowMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
+    const addTorch = (parent: THREE.Group, tx: number, ty: number, tz: number) => {
+      const stick = new THREE.Mesh(torchStickGeo, vLogMat);
+      stick.position.set(tx, ty + 0.65, tz);
+      const flame = new THREE.Mesh(torchHeadGeo, vFlameMat);
+      flame.position.set(tx, ty + 1.45, tz);
+      parent.add(stick, flame);
+    };
 
     for (let i = 1; i < segs.length - 1; i += 2) {
       const s = segs[i];
@@ -4470,40 +4528,79 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
       }
       if (px === null || pz === null) continue;
       const isl = new THREE.Group();
-      const top = new THREE.Mesh(iTopGeo, vGrassMat);
+      const top = new THREE.Mesh(iTopGeo, vGrassBlockMats);
       const mid = new THREE.Mesh(iMidGeo, vDirtMat);
-      mid.position.y = -2.3;
+      mid.position.y = -2.5;
       const bot = new THREE.Mesh(iBotGeo, vStoneMat);
-      bot.position.y = -4.9;
+      bot.position.y = -5.0;
       isl.add(top, mid, bot);
 
-      const variant = Math.floor(i / 2) % 3;
+      const variant = Math.floor(i / 2) % 5;
       if (variant === 0) {
-        // Classic Minecraft oak cube tree
+        // Classic Minecraft oak cube tree + glowing torch!
         const tr = new THREE.Mesh(vTrunkGeo, vLogMat);
-        tr.position.y = 3.1;
+        tr.position.y = 3.3;
         const l1 = new THREE.Mesh(vLeafBotGeo, vLeafMat);
-        l1.position.y = 5.4;
+        l1.position.y = 5.6;
         const l2 = new THREE.Mesh(vLeafTopGeo, vLeafMat);
-        l2.position.y = 7.2;
+        l2.position.y = 7.5;
         isl.add(tr, l1, l2);
+        addTorch(isl, 2.8, 1.1, 2.2);
       } else if (variant === 1) {
-        // Birch / spruce blocky tree
-        const tr = new THREE.Mesh(vTrunkGeo, vBirchMat);
-        tr.position.y = 3.1;
-        const l1 = new THREE.Mesh(vLeafBotGeo, vSpruceMat);
-        l1.position.y = 4.6;
-        const l2 = new THREE.Mesh(vLeafTopGeo, vSpruceMat);
-        l2.position.y = 6.5;
-        isl.add(tr, l1, l2);
+        // Iconic TNT + Diamond Ore + Gold Ore mining stack!
+        const tnt = new THREE.Mesh(vBlockGeo, vTntMats);
+        tnt.position.set(-1.3, 2.2, 0.8);
+        const dia = new THREE.Mesh(vBlockGeo, vDiamondMat);
+        dia.position.set(1.2, 2.2, -0.7);
+        const gld = new THREE.Mesh(vBlockGeo, vGoldMat);
+        gld.position.set(0.0, 4.4, 0.1);
+        isl.add(tnt, dia, gld);
+        addTorch(isl, -2.8, 1.1, -2.1);
+      } else if (variant === 2) {
+        // Iconic blocky green Minecraft Creeper facing the track!
+        const cr = new THREE.Group();
+        const footGeo = built.trackGeometry(new THREE.BoxGeometry(0.95, 1.2, 0.95));
+        for (const [fx, fz] of [[-0.55, -0.55], [0.55, -0.55], [-0.55, 0.55], [0.55, 0.55]]) {
+          const ft = new THREE.Mesh(footGeo, vCreeperBodyMat);
+          ft.position.set(fx, 0.6, fz);
+          cr.add(ft);
+        }
+        const torso = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.8, 2.8, 1.05)), vCreeperBodyMat);
+        torso.position.y = 2.6;
+        const head = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.9, 1.9, 1.9)), vCreeperHeadMats);
+        head.position.y = 4.95;
+        cr.add(torso, head);
+        cr.position.y = 1.1;
+        cr.rotation.y = Math.atan2(s.mid.x - px, s.mid.z - pz);
+        isl.add(cr);
+      } else if (variant === 3) {
+        // Cozy Minecraft oak & cobble watchtower cottage with warm glowing lantern windows!
+        const cBase = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(4.8, 2.2, 4.8)), vStoneMat);
+        cBase.position.y = 2.2;
+        const cWall = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(4.6, 3.6, 4.6)), vPlankMat);
+        cWall.position.y = 5.1;
+        const cWin = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.2, 1.2, 4.78)), vGlowMat);
+        cWin.position.y = 5.2;
+        const cRoof1 = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(5.6, 1.1, 5.6)), vLogMat);
+        cRoof1.position.y = 7.4;
+        const cRoof2 = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(3.4, 1.1, 3.4)), vLogMat);
+        cRoof2.position.y = 8.45;
+        isl.add(cBase, cWall, cWin, cRoof1, cRoof2);
       } else {
-        // Blocky voxel stone watchtower with warm glowing pixel windows!
-        const tw = new THREE.Mesh(vTowerGeo, vStoneMat);
-        tw.position.y = 4.0;
-        const win = new THREE.Mesh(vWinGeo, vGlowMat);
-        win.position.y = 4.8;
-        isl.add(tw, win);
+        // Spruce tree + sparkling Diamond & Gold ore outcrop!
+        const tr = new THREE.Mesh(vTrunkGeo, vLogMat);
+        tr.position.set(-1.3, 3.3, -0.6);
+        const l1 = new THREE.Mesh(vLeafBotGeo, vSpruceMat);
+        l1.position.set(-1.3, 4.8, -0.6);
+        const l2 = new THREE.Mesh(vLeafTopGeo, vSpruceMat);
+        l2.position.set(-1.3, 6.7, -0.6);
+        const dia = new THREE.Mesh(vBlockGeo, vDiamondMat);
+        dia.position.set(2.0, 2.2, 1.3);
+        const gld = new THREE.Mesh(vBlockGeo, vGoldMat);
+        gld.position.set(1.6, 2.2, -1.5);
+        isl.add(tr, l1, l2, dia, gld);
       }
+
       isl.position.set(px, py, pz);
       built.group.add(isl);
       built.animatedProps.push({ obj: isl, baseY: py, phase: i * 0.8, speed: 0.5, bobAmp: 0.4 });
