@@ -31,6 +31,7 @@ export interface ActiveCheckpoint {
   apexMesh?: THREE.Mesh;
   beamMesh: THREE.Mesh;
   gateMaterials: THREE.MeshStandardMaterial[];
+  gateMeshes: THREE.Mesh[];
   gateFade: number;
   beamFade: number;
 }
@@ -495,7 +496,7 @@ export class BuiltLevel {
     }
   }
 
-  /** Smoothly fades checkpoint arches/pillars/beam to ghost opacity whenever they sit between the camera and ball. */
+  /** Smoothly fades checkpoint arches/pillars/beam to invisible ONLY when strictly between camera and ball (no horizon render-order glitch!). */
   public updateGateFade(ballPos: Vec3, cameraPos: Vec3, dt: number): void {
     const cbX = ballPos.x - cameraPos.x;
     const cbY = ballPos.y - cameraPos.y;
@@ -516,22 +517,32 @@ export class BuiltLevel {
       const pY = cameraPos.y + cbY * tc;
       const pZ = cameraPos.z + cbZ * tc;
       const perpDist = Math.hypot(gcX - pX, gcY - pY, gcZ - pZ);
-      const camDist = Math.hypot(cgX, cgY, cgZ);
-      const blocking = (t > -0.12 && t < 1.02 && perpDist < 5.2) || camDist < 6.5;
+      // Only fade when the gate is genuinely BETWEEN the camera and the ball!
+      const blocking = t > 0.08 && t < 0.92 && perpDist < 4.6;
 
-      const targetFade = blocking ? 0.12 : 1.0;
+      const targetFade = blocking ? 0.0 : 1.0;
       cp.gateFade += (targetFade - cp.gateFade) * Math.min(1, dt * 10);
-      const faded = cp.gateFade < 0.98;
+      const faded = cp.gateFade < 0.985;
+      const visible = cp.gateFade > 0.08;
+
       for (const mat of cp.gateMaterials) {
-        mat.transparent = faded;
-        mat.opacity = cp.gateFade;
+        if (mat.transparent !== faded) {
+          mat.transparent = faded;
+          mat.needsUpdate = true;
+        }
+        mat.opacity = faded ? cp.gateFade : 1;
         mat.depthWrite = !faded;
+      }
+      for (const mesh of cp.gateMeshes) {
+        mesh.visible = visible;
+        mesh.renderOrder = faded ? 25 : 0;
       }
 
       if (cp.activated && cp.beamFade > 0) {
         cp.beamFade = Math.max(0, cp.beamFade - dt * 0.22);
         const bm = cp.beamMesh.material as THREE.MeshBasicMaterial;
         bm.opacity = cp.beamFade * cp.gateFade;
+        cp.beamMesh.renderOrder = 24;
       }
     }
   }
@@ -2653,6 +2664,7 @@ export function buildLevel(
     const collarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.32, 0.3, 0.24, 12));
     const cpR = rightDir(cp.yaw);
 
+    const gateMeshes: THREE.Mesh[] = [];
     for (const s of [-1, 1]) {
       const xPos = s * 3.15;
       const plinth = new THREE.Mesh(plinthGeo, mountMat);
@@ -2662,6 +2674,7 @@ export function buildLevel(
       const collar = new THREE.Mesh(collarGeo, mountMat);
       collar.position.set(xPos, 2.5, 0);
       cpGroup.add(plinth, pillar, collar);
+      gateMeshes.push(plinth, pillar, collar);
 
       // Solid colliders so the ball never clips through checkpoint pillars
       physics.addStaticCylinder(
@@ -2680,6 +2693,7 @@ export function buildLevel(
     const outerArch = new THREE.Mesh(outerArchGeo, pillarMat);
     outerArch.position.set(0, 2.5, 0);
     cpGroup.add(outerArch);
+    gateMeshes.push(outerArch);
 
     // Inner glowing LED archway (turns bright emerald green on activation — 100% open at floor!)
     const ringGeo = built.trackGeometry(new THREE.TorusGeometry(2.76, 0.13, 12, 32, Math.PI));
@@ -2695,6 +2709,7 @@ export function buildLevel(
     const ringMesh = new THREE.Mesh(ringGeo, ringMat);
     ringMesh.position.set(0, 2.5, 0);
     cpGroup.add(ringMesh);
+    gateMeshes.push(ringMesh);
 
     // Apex pedestal cap + hovering spinning diamond emblem (shares ringMat so it lights green too!)
     const apexCap = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.68, 0.24, 0.52)), mountMat);
@@ -2702,6 +2717,7 @@ export function buildLevel(
     const apexMesh = new THREE.Mesh(built.trackGeometry(new THREE.OctahedronGeometry(0.45, 0)), ringMat);
     apexMesh.position.set(0, 6.45, 0);
     cpGroup.add(apexCap, apexMesh);
+    gateMeshes.push(apexCap, apexMesh);
 
     const beamGeo = built.trackGeometry(new THREE.CylinderGeometry(0.32, 1.0, 14, 16, 1, true));
     const beamMat = built.trackMaterial(
@@ -2727,6 +2743,7 @@ export function buildLevel(
       apexMesh,
       beamMesh,
       gateMaterials: [pillarMat, mountMat, ringMat],
+      gateMeshes,
       gateFade: 1,
       beamFade: 0,
     });
@@ -4134,9 +4151,10 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
     const seaGeo = built.trackGeometry(new THREE.PlaneGeometry(460, 460));
     seaGeo.rotateX(-Math.PI / 2);
     const seaMat = built.trackMaterial(
-      new THREE.MeshBasicMaterial({ color: 0xdbeafe, transparent: true, opacity: 0.72 })
+      new THREE.MeshBasicMaterial({ color: 0xdbeafe, transparent: true, opacity: 0.72, depthWrite: false })
     );
     const sea = new THREE.Mesh(seaGeo, seaMat);
+    sea.renderOrder = -10;
     sea.position.set(centerX, minTrackY - 30, centerZ);
     built.group.add(sea);
   }
@@ -4165,6 +4183,7 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
     lavaGeo.rotateX(-Math.PI / 2);
     const lavaMat = built.trackMaterial(new THREE.MeshBasicMaterial({ map: textures.lavaLakeTexture }));
     const lava = new THREE.Mesh(lavaGeo, lavaMat);
+    lava.renderOrder = -10;
     lava.position.set(centerX, minTrackY - 22, centerZ);
     built.group.add(lava);
 
@@ -4234,9 +4253,11 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
         metalness: 0.22,
         transparent: true,
         opacity: 0.88,
+        depthWrite: false,
       })
     );
     const water = new THREE.Mesh(waterGeo, waterMat);
+    water.renderOrder = -10;
     water.position.set(centerX, waterY, centerZ);
     built.group.add(water);
 
@@ -4485,8 +4506,11 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
     // Soft blocky sky sea underneath
     const vSeaGeo = built.trackGeometry(new THREE.PlaneGeometry(460, 460));
     vSeaGeo.rotateX(-Math.PI / 2);
-    const vSeaMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xdbeafe, transparent: true, opacity: 0.55 }));
+    const vSeaMat = built.trackMaterial(
+      new THREE.MeshBasicMaterial({ color: 0xdbeafe, transparent: true, opacity: 0.55, depthWrite: false })
+    );
     const vSea = new THREE.Mesh(vSeaGeo, vSeaMat);
+    vSea.renderOrder = -10;
     vSea.position.set(centerX, minTrackY - 30, centerZ);
     built.group.add(vSea);
 

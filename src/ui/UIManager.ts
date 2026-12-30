@@ -19,6 +19,17 @@ import { getThemeConfig } from '../level/ThemeConfig';
 import { getDailyDateString } from '../level/LevelGenerator';
 import { TextureGenerator } from '../textures/TextureGenerator';
 import { ShopPreview } from './ShopPreview';
+import {
+  STORY_PROLOGUE,
+  STORY_WORLDS,
+  getRescuedCrystals,
+  getStoryLevel,
+  isWorldUnlocked,
+  personalizeStory,
+  renderStoryCharacterSvg,
+  type StoryCharacterId,
+} from '../story/StoryCatalog';
+import { speakDanish, stopSpeech } from '../story/StoryVoice';
 
 export interface UICallbacks {
   onSelectProfile: (id: string) => void;
@@ -52,6 +63,15 @@ export interface UICallbacks {
   onClickSound: () => void;
 }
 
+export interface RescuedCrystalInfo {
+  icon: string;
+  name: string;
+  bonus: number;
+  title: string;
+  text: string;
+  isGrandFinale: boolean;
+}
+
 export interface LevelCompleteInfo {
   levelNumber: number;
   isDaily: boolean;
@@ -64,6 +84,10 @@ export interface LevelCompleteInfo {
   newBestTime: boolean;
   gotCrown: boolean;
   pinsKnocked: number;
+  storyTitle?: string;
+  worldName?: string;
+  worldIcon?: string;
+  rescuedCrystal?: RescuedCrystalInfo;
 }
 
 export interface HUDUpdateData {
@@ -350,7 +374,7 @@ export class UIManager {
             <div class="profile-name">Ny spiller</div>
           </button>
         </div>
-        <div style="position:fixed; bottom:10px; right:14px; font-size:0.78rem; font-weight:800; opacity:0.65; pointer-events:none;">v17</div>
+        <div style="position:fixed; bottom:10px; right:14px; font-size:0.78rem; font-weight:800; opacity:0.65; pointer-events:none;">v18</div>
       </div>
     `;
 
@@ -439,8 +463,10 @@ export class UIManager {
     const affordable = this.profiles.countAffordableShopItems(p);
     const diff = p.preferredDifficulty;
     const nextLvl = p.unlockedLevels[diff];
+    const nextStory = getStoryLevel(nextLvl);
+    const rescuedIds = new Set(getRescuedCrystals(p.records, diff).map((w) => w.id));
     const themeChips: Array<{ id: ThemeChoice; icon: string; label: string; locked: boolean }> = [
-      { id: 'random', icon: '🎲', label: 'Blandet', locked: false },
+      { id: 'random', icon: '🗺️', label: 'Eventyr', locked: false },
       ...(['grass', 'blocks', 'waterpark', 'ice', 'space', 'lava'] as ThemeId[]).map((id) => {
         const cfg = getThemeConfig(id);
         return {
@@ -471,6 +497,17 @@ export class UIManager {
         </div>
 
         <h1 class="game-title">RulleBane 3D</h1>
+
+        <div class="crystal-bar" aria-label="Stjernekrystaller">
+          <span class="crystal-bar-label">✨ Stjernejagten</span>
+          <div class="crystal-slots">
+            ${STORY_WORLDS.map((w) => {
+              const got = rescuedIds.has(w.id);
+              return `<span class="crystal-slot ${got ? 'rescued' : ''}" title="${escapeHtml(w.crystalName)}">${w.crystalIcon}</span>`;
+            }).join('')}
+          </div>
+          <button class="story-mini-btn" id="btn-story-intro" title="Læs historien">📖 Historien</button>
+        </div>
 
         <div class="difficulty-grid">
           <button class="diff-card diff-easy ${diff === 'easy' ? 'selected' : ''}" data-diff="easy">
@@ -503,11 +540,14 @@ export class UIManager {
         </div>
 
         <div class="row-center" style="margin-bottom:14px;">
-          <button class="btn btn-primary btn-giant btn-pulse" id="btn-play">▶ SPIL Bane ${nextLvl}</button>
+          <button class="btn btn-primary btn-giant btn-pulse" id="btn-play" style="flex-direction:column; gap:2px; padding:14px 36px;">
+            <span>▶ SPIL Bane ${nextLvl}</span>
+            <span class="play-sub">${nextStory.world.icon} ${escapeHtml(nextStory.world.name)} · ${escapeHtml(nextStory.title)}</span>
+          </button>
         </div>
 
         <div class="row-center">
-          <button class="btn btn-blue" id="btn-levels">🗺️ Baner</button>
+          <button class="btn btn-blue" id="btn-levels">🗺️ Eventyrkort</button>
           <button class="btn btn-gold" id="btn-shop">
             🛒 Butik
             ${affordable > 0 ? `<span class="badge-dot">${affordable}</span>` : ''}
@@ -551,9 +591,21 @@ export class UIManager {
         this.cb.onSelectTheme(b.dataset.theme as ThemeChoice);
       });
     });
+    this.root.querySelector('#btn-story-intro')?.addEventListener('click', () => {
+      this.cb.onClickSound();
+      this.openStoryModal({
+        speaker: STORY_PROLOGUE.speaker,
+        pill: '📖 Eventyret om RulleBane',
+        badge: 'Red 6 krystaller!',
+        title: STORY_PROLOGUE.title,
+        text: personalizeStory(STORY_PROLOGUE.text, p.name),
+        startLabel: `▶ Start Bane ${nextLvl}!`,
+        onStart: () => this.cb.onStartPlay(nextLvl, false),
+      });
+    });
     this.root.querySelector('#btn-play')?.addEventListener('click', () => {
       this.cb.onClickSound();
-      this.cb.onStartPlay(nextLvl, false);
+      this.launchLevelWithOptionalStory(nextLvl);
     });
     this.root.querySelector('#btn-levels')?.addEventListener('click', () => {
       this.cb.onClickSound();
@@ -579,64 +631,240 @@ export class UIManager {
     });
   }
 
+  private launchLevelWithOptionalStory(levelNumber: number): void {
+    const p = this.profiles.getActiveProfile();
+    if (!p) return;
+    const diff = p.preferredDifficulty;
+    const story = getStoryLevel(levelNumber);
+    const alreadyPlayed = Boolean(p.records[`${diff}:${levelNumber}`]?.completed);
+    if (story.isChapterStart && !alreadyPlayed) {
+      this.openStoryModal({
+        speaker: story.world.introSpeaker,
+        pill: `Kapitel ${story.world.chapter} · ${story.world.icon} ${story.world.name}`,
+        badge: `Red ${story.world.crystalIcon} ${story.world.crystalName}!`,
+        title: story.world.introTitle,
+        text: personalizeStory(story.world.introText, p.name),
+        startLabel: '▶ RUL AFSTED!',
+        accent: story.world.gradient,
+        onStart: () => this.cb.onStartPlay(levelNumber, false),
+      });
+      return;
+    }
+    this.cb.onStartPlay(levelNumber, false);
+  }
+
+  private openStoryModal(cfg: {
+    speaker: StoryCharacterId;
+    pill: string;
+    badge: string;
+    title: string;
+    text: string;
+    startLabel: string;
+    accent?: string;
+    onStart: () => void;
+  }): void {
+    this.root.querySelector('#story-modal')?.remove();
+    const wrap = document.createElement('div');
+    wrap.id = 'story-modal';
+    wrap.className = 'modal-backdrop';
+    wrap.innerHTML = `
+      <div class="story-card">
+        <div class="story-card-header" style="background:${cfg.accent ?? 'linear-gradient(135deg, #2563eb, #7c3aed)'};">
+          <div class="story-pill">${escapeHtml(cfg.pill)}</div>
+          <div class="story-art">${renderStoryCharacterSvg(cfg.speaker, 118)}</div>
+          <div class="story-badge">${escapeHtml(cfg.badge)}</div>
+        </div>
+        <div class="story-card-body">
+          <h2 class="story-title">${escapeHtml(cfg.title)}</h2>
+          <p class="story-text">${escapeHtml(cfg.text)}</p>
+          <div class="row-center" style="margin-top:16px;">
+            <button class="btn btn-blue" id="story-read-btn">🔊 Læs højt</button>
+            <button class="btn btn-primary btn-giant" id="story-go-btn">${escapeHtml(cfg.startLabel)}</button>
+          </div>
+          <div class="row-center" style="margin-top:10px;">
+            <button class="btn btn-slate" id="story-close-btn" style="padding:7px 16px; font-size:0.9rem;">Luk</button>
+          </div>
+        </div>
+      </div>
+    `;
+    this.root.appendChild(wrap);
+
+    const closeModal = () => {
+      stopSpeech();
+      wrap.remove();
+    };
+    wrap.querySelector('#story-read-btn')?.addEventListener('click', () => {
+      this.cb.onClickSound();
+      const spoken = speakDanish(`${cfg.title}. ${cfg.text}`, this.profiles.data.settings.muted);
+      if (!spoken) {
+        this.showToast(this.profiles.data.settings.muted ? '🔇 Slå lyd til for oplæsning!' : 'Oplæsning ikke understøttet her.');
+      }
+    });
+    wrap.querySelector('#story-go-btn')?.addEventListener('click', () => {
+      this.cb.onClickSound();
+      closeModal();
+      cfg.onStart();
+    });
+    wrap.querySelector('#story-close-btn')?.addEventListener('click', () => {
+      this.cb.onClickSound();
+      closeModal();
+    });
+  }
+
   private renderLevelSelect(): void {
     const p = this.profiles.getActiveProfile();
     if (!p) return;
     const diff = p.preferredDifficulty;
     const unlocked = p.unlockedLevels[diff];
-    const maxDisplay = Math.max(12, unlocked + 3);
+    const debug = this.profiles.data.settings.debugMode;
     const diffTitle = diff === 'easy' ? 'Let ⭐' : diff === 'medium' ? 'Mellem ⭐⭐' : 'Svær ⭐⭐⭐';
     const todayKey = `daily:${getDailyDateString()}`;
     const dailyRec = p.records[todayKey];
+    const rescuedWorlds = getRescuedCrystals(p.records, diff);
+    const rescuedIds = new Set(rescuedWorlds.map((w) => w.id));
 
-    const tiles: string[] = [];
-    for (let i = 1; i <= maxDisplay; i++) {
-      const rec = p.records[`${diff}:${i}`];
-      const isLocked = i > unlocked && !this.profiles.data.settings.debugMode;
-      const cls = rec?.completed ? 'completed' : isLocked ? 'locked' : '';
-      tiles.push(`
-        <button class="level-tile ${cls}" data-level="${i}" ${isLocked ? 'disabled' : ''}>
-          ${rec?.allStarsCrown ? '<span class="level-crown">👑</span>' : ''}
-          <div class="level-num">${isLocked ? '🔒' : i}</div>
-          <div>${rec ? `⭐ ${rec.bestStars}` : '—'}</div>
-          <div style="font-size:0.78rem; color:#475569;">${rec?.bestTimeMs ? formatTime(rec.bestTimeMs) : ''}</div>
-        </button>
-      `);
+    const chapterCards = STORY_WORLDS.map((w) => {
+      const worldOpen = isWorldUnlocked(w, unlocked, debug);
+      const rescued = rescuedIds.has(w.id);
+      const nodesHtml = w.levels
+        .map((lvlNum, idx) => {
+          const rec = p.records[`${diff}:${lvlNum}`];
+          const isLocked = lvlNum > unlocked && !debug;
+          const isCurrent = lvlNum === unlocked;
+          const isFinale = idx === 2;
+          const nodeCls = rec?.completed ? 'done' : isLocked ? 'locked' : isCurrent ? 'current' : '';
+          return `
+            <button class="world-node ${nodeCls} ${isFinale ? 'finale' : ''}" data-level="${lvlNum}" ${isLocked ? 'disabled' : ''}>
+              ${isCurrent ? `<span class="node-avatar" style="background:${p.color};">${p.avatar}</span>` : ''}
+              ${rec?.allStarsCrown ? '<span class="level-crown">👑</span>' : ''}
+              <div class="world-node-num">${isLocked ? '🔒' : isFinale ? w.crystalIcon : lvlNum}</div>
+              <div class="world-node-title">${escapeHtml(w.levelTitles[idx])}</div>
+              <div class="world-node-stars">${rec ? `⭐ ${rec.bestStars}` : isLocked ? '' : 'Spil!'}</div>
+            </button>
+          `;
+        })
+        .join('<div class="world-path-line"></div>');
+
+      return `
+        <div class="world-chapter ${worldOpen ? '' : 'locked'}">
+          <div class="world-chapter-head" style="background:${w.gradient};">
+            <div>
+              <div class="world-chapter-kicker">Kapitel ${w.chapter}</div>
+              <div class="world-chapter-title">${w.icon} ${escapeHtml(w.name)}</div>
+            </div>
+            <div class="row" style="gap:8px;">
+              <span class="world-crystal-badge ${rescued ? 'rescued' : ''}">
+                ${rescued ? `${w.crystalIcon} Reddet!` : `🔒 ${w.crystalIcon} ${escapeHtml(w.crystalName)}`}
+              </span>
+              <button class="world-story-btn" data-chapter-story="${w.chapter}" title="Læs kapitlet">📖</button>
+            </div>
+          </div>
+          <div class="world-path">${nodesHtml}</div>
+        </div>
+      `;
+    }).join('');
+
+    const bonusTiles: string[] = [];
+    const maxBonus = Math.max(21, unlocked + 2);
+    if (unlocked >= 18 || debug) {
+      for (let i = 19; i <= maxBonus; i++) {
+        const rec = p.records[`${diff}:${i}`];
+        const isLocked = i > unlocked && !debug;
+        const st = getStoryLevel(i);
+        bonusTiles.push(`
+          <button class="level-tile ${rec?.completed ? 'completed' : isLocked ? 'locked' : ''}" data-level="${i}" ${isLocked ? 'disabled' : ''}>
+            ${rec?.allStarsCrown ? '<span class="level-crown">👑</span>' : ''}
+            <div class="level-num">${isLocked ? '🔒' : `${st.world.icon} ${i}`}</div>
+            <div>${rec ? `⭐ ${rec.bestStars}` : '—'}</div>
+          </button>
+        `);
+      }
     }
 
     this.root.innerHTML = `
       <div class="overlay">
-        <div class="panel">
-          <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+        <div class="panel map-panel">
+          <div class="row" style="justify-content:space-between; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
             <button class="btn btn-slate" id="btn-back">↩ Tilbage</button>
-            <h2 style="margin:0; font-size:1.6rem;">🗺️ Baner (${diffTitle})</h2>
-            <div class="star-pill">⭐ ${p.stars}</div>
+            <h2 style="margin:0; font-size:1.55rem;">🗺️ Eventyrkort (${diffTitle})</h2>
+            <div class="row" style="gap:8px;">
+              <button class="btn btn-blue" id="btn-map-story" style="padding:8px 14px; font-size:0.95rem;">📖 Historien</button>
+              <div class="star-pill">⭐ ${p.stars}</div>
+            </div>
           </div>
-          <div class="levels-grid">
-            <button class="level-tile daily" id="btn-daily-tile">
-              ${dailyRec?.allStarsCrown ? '<span class="level-crown">👑</span>' : ''}
-              <div class="level-num">📅</div>
-              <div>Dagens bane</div>
-              <div style="font-size:0.78rem; color:#78350f;">${dailyRec ? `⭐ ${dailyRec.bestStars}` : 'Ny!'}</div>
+
+          <div class="map-top-strip">
+            <div class="map-crystal-shelf">
+              <strong>✨ Stjernekrystaller: ${rescuedWorlds.length}/6</strong>
+              <span class="map-crystal-icons">
+                ${STORY_WORLDS.map((w) => `<span class="crystal-slot ${rescuedIds.has(w.id) ? 'rescued' : ''}">${w.crystalIcon}</span>`).join('')}
+              </span>
+            </div>
+            <button class="btn btn-gold" id="btn-daily-tile" style="padding:9px 16px; font-size:0.95rem;">
+              📅 Dagens bane ${dailyRec ? `• ⭐ ${dailyRec.bestStars}` : '• Ny!'}
             </button>
-            ${tiles.join('')}
           </div>
+
+          <div class="chapters-list">
+            ${chapterCards}
+          </div>
+
+          ${
+            bonusTiles.length > 0
+              ? `<div style="margin-top:16px;">
+                   <h3 style="margin:0 0 8px;">♾️ Bonus-Eventyr</h3>
+                   <div class="levels-grid">${bonusTiles.join('')}</div>
+                 </div>`
+              : ''
+          }
         </div>
       </div>
     `;
 
     this.root.querySelector('#btn-back')?.addEventListener('click', () => {
+      stopSpeech();
       this.cb.onClickSound();
       this.cb.onBackToMenu();
+    });
+    this.root.querySelector('#btn-map-story')?.addEventListener('click', () => {
+      this.cb.onClickSound();
+      this.openStoryModal({
+        speaker: STORY_PROLOGUE.speaker,
+        pill: '📖 Eventyret om RulleBane',
+        badge: `${rescuedWorlds.length}/6 krystaller reddet!`,
+        title: STORY_PROLOGUE.title,
+        text: personalizeStory(STORY_PROLOGUE.text, p.name),
+        startLabel: `▶ Spil Bane ${unlocked}`,
+        onStart: () => this.cb.onStartPlay(unlocked, false),
+      });
     });
     this.root.querySelector('#btn-daily-tile')?.addEventListener('click', () => {
       this.cb.onClickSound();
       this.cb.onStartPlay(1, true);
     });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-chapter-story]').forEach((b) => {
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.cb.onClickSound();
+        const ch = Number(b.dataset.chapterStory);
+        const w = STORY_WORLDS[ch - 1];
+        if (!w) return;
+        this.openStoryModal({
+          speaker: w.introSpeaker,
+          pill: `Kapitel ${w.chapter} · ${w.icon} ${w.name}`,
+          badge: `Red ${w.crystalIcon} ${w.crystalName}!`,
+          title: w.introTitle,
+          text: personalizeStory(w.introText, p.name),
+          startLabel: `▶ Spil Bane ${w.levels[0]}`,
+          accent: w.gradient,
+          onStart: () => this.cb.onStartPlay(w.levels[0], false),
+        });
+      });
+    });
     this.root.querySelectorAll<HTMLButtonElement>('[data-level]').forEach((b) => {
       b.addEventListener('click', () => {
         this.cb.onClickSound();
-        this.cb.onStartPlay(Number(b.dataset.level), false);
+        this.launchLevelWithOptionalStory(Number(b.dataset.level));
       });
     });
   }
@@ -848,13 +1076,32 @@ export class UIManager {
     const pnp = this.lastPassAndPlay;
     const hasNextTurn = pnp?.active && pnp.currentTurnIndex < pnp.playerIds.length - 1;
 
+    const rc = info.rescuedCrystal;
     this.root.innerHTML = `
       <div class="overlay overlay-clear">
-        <div class="panel" style="max-width:560px; text-align:center;">
-          <div style="font-size:3.2rem; line-height:1;">🎉🏆🎉</div>
-          <h2 style="margin:6px 0 4px; font-size:2.1rem; color:#15803d;">SÅDAN, ${escapeHtml(p.name)}!</h2>
+        <div class="panel" style="max-width:600px; text-align:center;">
+          ${
+            rc
+              ? `
+            <div class="crystal-rescue-banner">
+              <div>${renderStoryCharacterSvg(rc.isGrandFinale ? 'celebration' : 'gnist', 96)}</div>
+              <div style="font-size:1.45rem; font-weight:900; color:#78350f; margin-top:4px;">${rc.icon} ${escapeHtml(rc.title)}</div>
+              <p style="margin:6px 0 8px; font-weight:700; color:#451a03; font-size:0.98rem;">${escapeHtml(rc.text)}</p>
+              <div class="row-center" style="gap:8px;">
+                ${rc.bonus > 0 ? `<span class="crystal-bonus-pill">+${rc.bonus} ⭐ Krystal-bonus!</span>` : ''}
+                <button class="btn btn-blue" id="btn-read-rescue" style="padding:6px 14px; font-size:0.88rem;">🔊 Læs højt</button>
+              </div>
+            </div>
+          `
+              : `<div style="font-size:3.2rem; line-height:1;">🎉🏆🎉</div>`
+          }
+          <h2 style="margin:6px 0 4px; font-size:2.05rem; color:#15803d;">SÅDAN, ${escapeHtml(p.name)}!</h2>
           <div style="font-weight:800; color:#475569;">
-            ${info.isDaily ? 'Dagens bane klaret!' : `Bane ${info.levelNumber} klaret!`}
+            ${
+              info.isDaily
+                ? 'Dagens bane klaret!'
+                : `${info.worldIcon ?? ''} Bane ${info.levelNumber}${info.storyTitle ? ` · ${escapeHtml(info.storyTitle)}` : ' klaret!'}`
+            }
             ${info.gotCrown ? ' • 👑 ALLE STJERNER!' : ''}
           </div>
           <div class="stat-grid">
@@ -895,8 +1142,16 @@ export class UIManager {
       </div>
     `;
 
+    this.root.querySelector('#btn-read-rescue')?.addEventListener('click', () => {
+      if (!rc) return;
+      this.cb.onClickSound();
+      speakDanish(`${rc.title}. ${rc.text}`, this.profiles.data.settings.muted);
+    });
     this.root.querySelector('#btn-next-turn')?.addEventListener('click', () => this.cb.onNextPassAndPlayTurn());
-    this.root.querySelector('#btn-next-level')?.addEventListener('click', () => this.cb.onNextLevel());
+    this.root.querySelector('#btn-next-level')?.addEventListener('click', () => {
+      stopSpeech();
+      this.cb.onNextLevel();
+    });
     this.root.querySelector('#btn-replay')?.addEventListener('click', () => this.cb.onRestartLevel());
     this.root.querySelector('#btn-shop')?.addEventListener('click', () => this.cb.onOpenShop());
     this.root.querySelector('#btn-switch')?.addEventListener('click', () => this.cb.onSwitchPlayer());

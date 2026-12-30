@@ -21,6 +21,8 @@ import { buildLevel, BuiltLevel } from '../level/LevelBuilder';
 import { ProfileManager } from '../profile/ProfileManager';
 import { SoundEngine } from '../audio/SoundEngine';
 import { UIManager } from '../ui/UIManager';
+import { getStoryLevel, personalizeStory } from '../story/StoryCatalog';
+import { stopSpeech } from '../story/StoryVoice';
 
 const FIXED_DT = 1 / 60;
 const MAX_DT = 0.05;
@@ -359,13 +361,29 @@ export class Game {
 
     this.applyProfileVisualsAndAudio(p);
     this.disposeCurrentLevel();
+    stopSpeech();
 
     this.activeDifficulty = diff;
     this.activeLevelNumber = levelNumber;
     this.activeIsDaily = isDaily;
     this.activeDailyDate = isDaily ? getDailyDateString() : undefined;
 
-    const theme = forcedTheme ?? (isDaily ? undefined : this.resolveThemeForProfile(p.selectedTheme, p.unlockedThemes));
+    const story = getStoryLevel(levelNumber);
+    // In Adventure mode ("random"), follow the 6 Story World themes naturally!
+    const theme =
+      forcedTheme ??
+      (isDaily
+        ? undefined
+        : p.selectedTheme === 'random'
+          ? story.world.theme
+          : this.resolveThemeForProfile(p.selectedTheme, p.unlockedThemes));
+
+    // Auto-unlock each Story World theme when the player reaches that chapter!
+    if (!isDaily && !p.unlockedThemes.includes(story.world.theme)) {
+      p.unlockedThemes.push(story.world.theme);
+      this.profiles.save();
+    }
+
     const def = generateLevel({
       difficulty: diff,
       levelNumber,
@@ -395,7 +413,8 @@ export class Game {
     this.ui.showToast(
       isDaily
         ? `📅 Dagens bane (${getThemeConfig(def.theme).icon} ${getThemeConfig(def.theme).name})`
-        : `${getThemeConfig(def.theme).icon} Bane ${levelNumber}`
+        : `${story.world.icon} Bane ${levelNumber} · ${story.title}`,
+      2200
     );
   }
 
@@ -541,8 +560,12 @@ export class Game {
     this.particles.burstConfetti(this.ball.getPosition());
     this.particles.burstFireworks(this.ball.getPosition());
 
+    const story = getStoryLevel(this.activeLevelNumber);
+    const alreadyRescued = Boolean(p.records[`${this.activeDifficulty}:${this.activeLevelNumber}`]?.completed);
     const totalStars = this.currentLevel.definition.stars.length;
     const bonus = this.currentLevel.definition.completionBonus;
+    const crystalBonus =
+      !this.activeIsDaily && story.isWorldFinale && !alreadyRescued ? story.crystalBonus : 0;
     const saved = this.profiles.recordLevelCompletion({
       profileId: p.id,
       difficulty: this.activeDifficulty,
@@ -555,6 +578,9 @@ export class Game {
       timeMs: this.elapsedLevelMs,
       pinsKnocked: this.pinsKnocked,
     });
+    if (crystalBonus > 0) {
+      this.profiles.addStars(p.id, crystalBonus);
+    }
 
     if (this.passAndPlay?.active) {
       this.passAndPlay.results.push({
@@ -576,11 +602,25 @@ export class Game {
       starsCollected: this.starsCollected,
       totalStarsInLevel: totalStars,
       completionBonus: bonus,
-      starsEarned: saved.starsEarned,
+      starsEarned: saved.starsEarned + crystalBonus,
       timeMs: this.elapsedLevelMs,
       newBestTime: saved.newBestTime,
       gotCrown: saved.gotCrown,
       pinsKnocked: this.pinsKnocked,
+      storyTitle: story.title,
+      worldName: story.world.name,
+      worldIcon: story.world.icon,
+      rescuedCrystal:
+        !this.activeIsDaily && story.isWorldFinale
+          ? {
+              icon: story.world.crystalIcon,
+              name: story.world.crystalName,
+              bonus: crystalBonus,
+              title: story.world.rescueTitle,
+              text: personalizeStory(story.world.rescueText, p.name),
+              isGrandFinale: story.isGrandFinale,
+            }
+          : undefined,
     });
     this.notifyNewTrophies(p.id);
   }
@@ -643,7 +683,9 @@ export class Game {
       totalStars: level ? level.definition.stars.length : 0,
       progress: sample.progress,
       timeMs: this.elapsedLevelMs,
-      levelLabel: this.activeIsDaily ? '📅 Dagens bane' : `Bane ${this.activeLevelNumber}`,
+      levelLabel: this.activeIsDaily
+        ? '📅 Dagens bane'
+        : `${getStoryLevel(this.activeLevelNumber).world.icon} Bane ${this.activeLevelNumber}`,
       activePowerups: this.ball.getPowerupTimers(),
       showTutorial: this.activeLevelNumber === 1 && !this.ballHasMoved && this.elapsedLevelMs < 9000,
       fps: this.fpsSmooth,
