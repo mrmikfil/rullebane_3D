@@ -374,7 +374,7 @@ export class UIManager {
             <div class="profile-name">Ny spiller</div>
           </button>
         </div>
-        <div style="position:fixed; bottom:10px; right:14px; font-size:0.78rem; font-weight:800; opacity:0.65; pointer-events:none;">v18</div>
+        <div style="position:fixed; bottom:10px; right:14px; font-size:0.78rem; font-weight:800; opacity:0.65; pointer-events:none;">v19</div>
       </div>
     `;
 
@@ -467,7 +467,7 @@ export class UIManager {
     const rescuedIds = new Set(getRescuedCrystals(p.records, diff).map((w) => w.id));
     const themeChips: Array<{ id: ThemeChoice; icon: string; label: string; locked: boolean }> = [
       { id: 'random', icon: '🗺️', label: 'Eventyr', locked: false },
-      ...(['grass', 'blocks', 'waterpark', 'ice', 'space', 'lava'] as ThemeId[]).map((id) => {
+      ...(['grass', 'blocks', 'lego', 'rocket', 'waterpark', 'ice', 'space', 'lava'] as ThemeId[]).map((id) => {
         const cfg = getThemeConfig(id);
         return {
           id,
@@ -596,7 +596,7 @@ export class UIManager {
       this.openStoryModal({
         speaker: STORY_PROLOGUE.speaker,
         pill: '📖 Eventyret om RulleBane',
-        badge: 'Red 6 krystaller!',
+        badge: `Red ${STORY_WORLDS.length} krystaller!`,
         title: STORY_PROLOGUE.title,
         text: personalizeStory(STORY_PROLOGUE.text, p.name),
         startLabel: `▶ Start Bane ${nextLvl}!`,
@@ -765,9 +765,10 @@ export class UIManager {
     }).join('');
 
     const bonusTiles: string[] = [];
-    const maxBonus = Math.max(21, unlocked + 2);
-    if (unlocked >= 18 || debug) {
-      for (let i = 19; i <= maxBonus; i++) {
+    const maxStoryLvl = STORY_WORLDS.length * 3;
+    const maxBonus = Math.max(maxStoryLvl + 3, unlocked + 2);
+    if (unlocked >= maxStoryLvl || debug) {
+      for (let i = maxStoryLvl + 1; i <= maxBonus; i++) {
         const rec = p.records[`${diff}:${i}`];
         const isLocked = i > unlocked && !debug;
         const st = getStoryLevel(i);
@@ -795,7 +796,7 @@ export class UIManager {
 
           <div class="map-top-strip">
             <div class="map-crystal-shelf">
-              <strong>✨ Stjernekrystaller: ${rescuedWorlds.length}/6</strong>
+              <strong>✨ Stjernekrystaller: ${rescuedWorlds.length}/${STORY_WORLDS.length}</strong>
               <span class="map-crystal-icons">
                 ${STORY_WORLDS.map((w) => `<span class="crystal-slot ${rescuedIds.has(w.id) ? 'rescued' : ''}">${w.crystalIcon}</span>`).join('')}
               </span>
@@ -831,7 +832,7 @@ export class UIManager {
       this.openStoryModal({
         speaker: STORY_PROLOGUE.speaker,
         pill: '📖 Eventyret om RulleBane',
-        badge: `${rescuedWorlds.length}/6 krystaller reddet!`,
+        badge: `${rescuedWorlds.length}/${STORY_WORLDS.length} krystaller reddet!`,
         title: STORY_PROLOGUE.title,
         text: personalizeStory(STORY_PROLOGUE.text, p.name),
         startLabel: `▶ Spil Bane ${unlocked}`,

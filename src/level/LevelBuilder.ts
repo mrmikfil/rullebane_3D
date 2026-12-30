@@ -3128,35 +3128,53 @@ function buildObstacle(
       mesh,
     });
   } else if (obs.kind === 'slalom_bumper') {
-    const bGeo = built.trackGeometry(new THREE.CylinderGeometry(0.75, 0.88, 1.25, 24));
-    const capGeo = built.trackGeometry(new THREE.SphereGeometry(0.84, 24, 16));
+    const steelMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.3 })
+    );
+    const bGeo = built.trackGeometry(new THREE.CylinderGeometry(0.72, 0.84, 1.15, 24));
+    const capGeo = built.trackGeometry(new THREE.SphereGeometry(0.86, 24, 16));
     const bMat = built.trackMaterial(
       new THREE.MeshStandardMaterial({
-        color: 0xf43f5e,
-        emissive: 0x9f1239,
-        emissiveIntensity: 0.28,
+        color: built.definition.theme === 'rocket' ? 0x0ea5e9 : 0xf43f5e,
+        emissive: built.definition.theme === 'rocket' ? 0x0369a1 : 0x9f1239,
+        emissiveIntensity: 0.3,
         roughness: 0.22,
-        metalness: 0.18,
+        metalness: 0.2,
       })
     );
     const capMat = built.trackMaterial(
       new THREE.MeshStandardMaterial({
-        color: 0xfde047,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 0.35,
+        color: built.definition.theme === 'rocket' ? 0xf97316 : 0xfde047,
+        emissive: built.definition.theme === 'rocket' ? 0xc2410c : 0xf59e0b,
+        emissiveIntensity: 0.38,
         roughness: 0.2,
-        metalness: 0.2,
+        metalness: 0.22,
       })
     );
     const g = new THREE.Group();
+    // Bolted dark steel floor flange ring
+    const baseRing = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.95, 1.02, 0.14, 24)), steelMat);
+    baseRing.position.y = 0.07;
     const cyl = new THREE.Mesh(bGeo, bMat);
-    cyl.position.y = 0.62;
+    cyl.position.y = 0.66;
     cyl.castShadow = true;
+    // Glowing neon bumper spring coil ring around midsection
+    const coil = new THREE.Mesh(
+      built.trackGeometry(new THREE.TorusGeometry(0.84, 0.085, 8, 24)),
+      built.trackMaterial(new THREE.MeshBasicMaterial({ color: built.definition.theme === 'rocket' ? 0x38bdf8 : 0xffffff }))
+    );
+    coil.rotation.x = Math.PI / 2;
+    coil.position.y = 0.66;
     const cap = new THREE.Mesh(capGeo, capMat);
     cap.position.y = 1.24;
     cap.scale.set(1, 0.48, 1);
     cap.castShadow = true;
-    g.add(cyl, cap);
+    const starHub = new THREE.Mesh(
+      built.trackGeometry(new THREE.CylinderGeometry(0.32, 0.36, 0.12, 12)),
+      built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xffffff }))
+    );
+    starHub.position.y = 1.62;
+    g.add(baseRing, cyl, coil, cap, starHub);
     g.position.set(obs.position.x, obs.position.y, obs.position.z);
     built.group.add(g);
 
@@ -3173,38 +3191,66 @@ function buildObstacle(
       popScale: 1,
     });
   } else if (obs.kind === 'tall_spinner') {
-    // Tall unjumpable revolving double-blade hazard wall (2.8 units high — time your roll around it!)
+    // Heavy industrial revolving double-blade turnstile (2.8 units high — time your roll around it!)
     const beamLen = obs.width;
     const beamH = 2.8;
-    const bladeGeo = built.trackGeometry(new THREE.BoxGeometry(beamLen, beamH, 0.72));
-    const bladeMat = built.trackMaterial(
+    const steelMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.68, roughness: 0.28 })
+    );
+    const doorMat = built.trackMaterial(
       new THREE.MeshStandardMaterial({
-        color: 0xf97316,
-        emissive: 0x9a3412,
-        emissiveIntensity: 0.32,
-        roughness: 0.3,
-        metalness: 0.2,
+        map: textures.industrialDoorTexture,
+        roughness: 0.32,
+        metalness: 0.45,
       })
     );
-    const mesh = new THREE.Mesh(bladeGeo, bladeMat);
-    mesh.position.set(obs.position.x, obs.position.y, obs.position.z);
-    mesh.castShadow = true;
+    const hazardMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        map: textures.hazardStripeTexture,
+        roughness: 0.3,
+        metalness: 0.22,
+      })
+    );
+    const beaconMat = built.trackMaterial(
+      new THREE.MeshBasicMaterial({ color: 0xfb923c })
+    );
 
-    // Bright yellow top/bottom hazard warning caps so players immediately see it's too tall to jump!
-    const capGeo = built.trackGeometry(new THREE.BoxGeometry(beamLen + 0.06, 0.28, 0.76));
-    const capMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
-    const topCap = new THREE.Mesh(capGeo, capMat);
-    topCap.position.y = beamH * 0.5 - 0.14;
-    const midStripe = new THREE.Mesh(capGeo, capMat);
-    midStripe.position.y = 0;
-    mesh.add(topCap, midStripe);
+    const mesh = new THREE.Group();
+    mesh.position.set(obs.position.x, obs.position.y, obs.position.z);
+
+    const blade = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(beamLen, beamH, 0.68)), doorMat);
+    blade.castShadow = true;
+    mesh.add(blade);
+
+    // Bold hazard-striped top/mid/bottom trim bands & end-bumper armor caps
+    const trimGeo = built.trackGeometry(new THREE.BoxGeometry(beamLen + 0.08, 0.3, 0.74));
+    for (const ty of [-beamH * 0.5 + 0.16, 0, beamH * 0.5 - 0.16]) {
+      const band = new THREE.Mesh(trimGeo, hazardMat);
+      band.position.y = ty;
+      mesh.add(band);
+    }
+    const endBumperGeo = built.trackGeometry(new THREE.BoxGeometry(0.24, beamH + 0.04, 0.78));
+    for (const side of [-1, 1]) {
+      const eb = new THREE.Mesh(endBumperGeo, steelMat);
+      eb.position.x = side * (beamLen * 0.5 + 0.04);
+      const strip = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.08, beamH - 0.4, 0.82)), beaconMat);
+      strip.position.x = side * (beamLen * 0.5 + 0.14);
+      mesh.add(eb, strip);
+    }
     built.group.add(mesh);
 
-    const hubGeo = built.trackGeometry(new THREE.CylinderGeometry(0.55, 0.68, beamH + 0.4, 14));
-    const hubMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.5, roughness: 0.35 }));
-    const hub = new THREE.Mesh(hubGeo, hubMat);
+    // Grounded bolted floor plate + ribbed center axle + amber beacon cap!
+    const basePlate = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.92, 1.05, 0.18, 16)), steelMat);
+    basePlate.position.set(obs.position.x, obs.position.y - beamH * 0.5 + 0.09, obs.position.z);
+    const hub = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.56, 0.68, beamH + 0.44, 16)), steelMat);
     hub.position.set(obs.position.x, obs.position.y, obs.position.z);
-    built.group.add(hub);
+    const collarGeo = built.trackGeometry(new THREE.TorusGeometry(0.62, 0.09, 8, 18));
+    collarGeo.rotateX(Math.PI / 2);
+    const colTop = new THREE.Mesh(collarGeo, hazardMat);
+    colTop.position.set(obs.position.x, obs.position.y + beamH * 0.5 + 0.12, obs.position.z);
+    const beacon = new THREE.Mesh(built.trackGeometry(new THREE.SphereGeometry(0.32, 12, 10)), beaconMat);
+    beacon.position.set(obs.position.x, obs.position.y + beamH * 0.5 + 0.34, obs.position.z);
+    built.group.add(basePlate, hub, colTop, beacon);
 
     const getState = (t: number) => {
       const ang = t * obs.speed + obs.phase;
@@ -3218,7 +3264,7 @@ function buildObstacle(
       obs.position.z,
       beamLen * 0.5,
       beamH * 0.5,
-      0.36,
+      0.34,
       0.2,
       0.45,
       undefined,
@@ -3365,27 +3411,49 @@ function buildObstacle(
     });
   } else if (obs.kind === 'sweeper') {
     const beamLen = obs.width;
-    const geo = built.trackGeometry(new THREE.BoxGeometry(beamLen, 0.65, 0.65));
-    const mat = built.trackMaterial(
-      new THREE.MeshStandardMaterial({
-        color: 0xef4444,
-        emissive: 0x991b1b,
-        emissiveIntensity: 0.32,
-        roughness: 0.26,
-        metalness: 0.18,
-      })
+    const steelMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.68, roughness: 0.28 })
     );
-    const mesh = new THREE.Mesh(geo, mat);
+    const hazardMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ map: textures.hazardStripeTexture, roughness: 0.28, metalness: 0.24 })
+    );
+    const redGlowMat = built.trackMaterial(
+      new THREE.MeshBasicMaterial({ color: 0xf43f5e })
+    );
+
+    const mesh = new THREE.Group();
     mesh.position.set(obs.position.x, obs.position.y, obs.position.z);
-    mesh.castShadow = true;
+    const bar = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(beamLen, 0.62, 0.62)), hazardMat);
+    bar.castShadow = true;
+    mesh.add(bar);
+    // Metallic end-bumpers & glowing red safety strips
+    const bumperGeo = built.trackGeometry(new THREE.BoxGeometry(0.32, 0.72, 0.72));
+    const stripGeo = built.trackGeometry(new THREE.BoxGeometry(beamLen - 0.2, 0.12, 0.68));
+    const topStrip = new THREE.Mesh(stripGeo, redGlowMat);
+    topStrip.position.y = 0.24;
+    mesh.add(topStrip);
+    for (const side of [-1, 1]) {
+      const cap = new THREE.Mesh(bumperGeo, steelMat);
+      cap.position.x = side * (beamLen * 0.5 + 0.08);
+      const tip = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.24, 0.16, 12)), redGlowMat);
+      tip.rotation.z = Math.PI / 2;
+      tip.position.x = side * (beamLen * 0.5 + 0.28);
+      mesh.add(cap, tip);
+    }
     built.group.add(mesh);
 
-    const hubGeo = built.trackGeometry(new THREE.CylinderGeometry(0.5, 0.62, 1.3, 18));
-    const hubMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.3 }));
-    const hub = new THREE.Mesh(hubGeo, hubMat);
-    hub.position.set(obs.position.x, obs.position.y, obs.position.z);
+    // Grounded bolted base flange + tapered motor pedestal + amber warning dome beacon
+    const deckY = obs.position.y - 0.58;
+    const baseFlange = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.84, 0.96, 0.16, 18)), steelMat);
+    baseFlange.position.set(obs.position.x, deckY + 0.08, obs.position.z);
+    const hub = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.52, 0.68, 1.32, 18)), steelMat);
+    hub.position.set(obs.position.x, obs.position.y + 0.06, obs.position.z);
     hub.castShadow = true;
-    built.group.add(hub);
+    const ringTrim = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.62, 0.62, 0.16, 18)), built.trackMaterial(new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.3 })));
+    ringTrim.position.set(obs.position.x, obs.position.y + 0.62, obs.position.z);
+    const beacon = new THREE.Mesh(built.trackGeometry(new THREE.SphereGeometry(0.32, 12, 10)), redGlowMat);
+    beacon.position.set(obs.position.x, obs.position.y + 0.85, obs.position.z);
+    built.group.add(baseFlange, hub, ringTrim, beacon);
 
     const getState = (t: number) => {
       const ang = t * obs.speed + obs.phase;
@@ -3402,22 +3470,51 @@ function buildObstacle(
       },
     });
   } else if (obs.kind === 'pusher_wall') {
-    const geo = built.trackGeometry(new THREE.BoxGeometry(obs.width, 1.75, 1.3));
-    const mat = built.trackMaterial(
-      new THREE.MeshStandardMaterial({
-        color: 0xf97316,
-        emissive: 0x7c2d12,
-        emissiveIntensity: 0.25,
-        roughness: 0.3,
-        metalness: 0.15,
-      })
-    );
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(obs.position.x, obs.position.y, obs.position.z);
-    mesh.castShadow = true;
+    // Realistic hydraulic side ram with deck-bolted emitter housing & telescoping chrome piston rod!
+    const ramSide = obs.phase >= Math.PI ? 1 : -1;
+    const housingX = ramSide * Math.min(segWidth * 0.48, Math.max(obs.range + obs.width * 0.55, 2.2));
     const q = yawToQuat(obs.yaw, 0);
-    mesh.quaternion.copy(q);
-    built.group.add(mesh);
+    const steelMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.62, roughness: 0.32 })
+    );
+    const chromeMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.16 })
+    );
+    const hazardMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ map: textures.hazardStripeTexture, roughness: 0.28, metalness: 0.22 })
+    );
+    const glowMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfb923c }));
+
+    // Static deck-bolted hydraulic emitter box on the track edge
+    const hGroup = new THREE.Group();
+    hGroup.position.set(obs.position.x + r.x * housingX, obs.position.y, obs.position.z + r.z * housingX);
+    hGroup.quaternion.copy(q);
+    const housing = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.95, 2.1, 1.8)), steelMat);
+    const foot = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.18, 0.22, 2.05)), steelMat);
+    foot.position.y = -0.86;
+    const beacon = new THREE.Mesh(built.trackGeometry(new THREE.SphereGeometry(0.22, 10, 8)), glowMat);
+    beacon.position.y = 1.18;
+    hGroup.add(housing, foot, beacon);
+    built.group.add(hGroup);
+
+    // Moving hydraulic ram head + chrome piston rod extending back into emitter housing!
+    const ramGroup = new THREE.Group();
+    ramGroup.position.set(obs.position.x, obs.position.y, obs.position.z);
+    ramGroup.quaternion.copy(q);
+
+    const head = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(obs.width, 1.72, 1.28)), hazardMat);
+    head.castShadow = true;
+    const backPlate = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(obs.width + 0.08, 1.84, 0.24)), steelMat);
+    backPlate.position.z = -0.62;
+    const frontStrip = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(obs.width + 0.06, 0.16, 1.34)), glowMat);
+    frontStrip.position.y = 0.72;
+    const rodLen = Math.abs(housingX) + obs.range + 1.2;
+    const pistonRodGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.24, rodLen, 12));
+    pistonRodGeo.rotateZ(Math.PI / 2);
+    const pistonRod = new THREE.Mesh(pistonRodGeo, chromeMat);
+    pistonRod.position.x = ramSide * (obs.width * 0.5 + rodLen * 0.5 - 0.5);
+    ramGroup.add(head, backPlate, frontStrip, pistonRod);
+    built.group.add(ramGroup);
 
     const getPos = (t: number) => {
       const offset = Math.sin(t * obs.speed + obs.phase) * obs.range;
@@ -3426,90 +3523,119 @@ function buildObstacle(
 
     physics.addKinematicBox(obs.position.x, obs.position.y, obs.position.z, obs.width * 0.5, 0.875, 0.65, 0.2, 0.45, { x: q.x, y: q.y, z: q.z, w: q.w }, getPos);
     built.kinematicVisuals.push({
-      mesh,
+      mesh: ramGroup,
       update: (t: number) => {
         const p = getPos(t);
-        mesh.position.set(p.x, p.y, p.z);
+        ramGroup.position.set(p.x, p.y, p.z);
       },
     });
   } else if (obs.kind === 'pendulum') {
-    // Tall overhead gantry arch standing cleanly OUTSIDE the track edges + zero-clipping swing arc!
+    // Grounded overhead steel gantry with pulley bearing housing, segmented chain rod & riveted wrecking ball!
     const g = new THREE.Group();
     g.position.set(obs.position.x, obs.position.y, obs.position.z);
     g.rotation.y = obs.yaw;
 
     const frameMat = built.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.45, roughness: 0.35 })
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.62, roughness: 0.32 })
     );
-    const pillarHalfSpan = obs.width * 0.5 + 1.35;
+    const steelMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.72, roughness: 0.25 })
+    );
+    const hazardMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ map: textures.hazardStripeTexture, roughness: 0.28, metalness: 0.22 })
+    );
+    // Clamp pillars onto actual deck edges so they NEVER float in mid-air on narrower tracks!
+    const pillarHalfSpan = Math.min(segWidth * 0.47, Math.max(obs.width * 0.46, 2.2));
     const pillarTopY = 7.4;
-    const pillarBotY = -0.8;
+    const pillarBotY = 0;
     const pillarH = pillarTopY - pillarBotY;
     const pillarCenterY = (pillarTopY + pillarBotY) * 0.5;
-    const pillarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.28, 0.36, pillarH, 12));
-    const lp = new THREE.Mesh(pillarGeo, frameMat);
-    lp.position.set(-pillarHalfSpan, pillarCenterY, 0);
-    lp.castShadow = true;
-    const rp = new THREE.Mesh(pillarGeo, frameMat);
-    rp.position.set(pillarHalfSpan, pillarCenterY, 0);
-    rp.castShadow = true;
-    const beamGeo = built.trackGeometry(new THREE.BoxGeometry(pillarHalfSpan * 2 + 0.9, 0.52, 0.52));
-    const beam = new THREE.Mesh(beamGeo, frameMat);
+    const pillarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.24, 0.32, pillarH, 12));
+    const footGeo = built.trackGeometry(new THREE.BoxGeometry(0.84, 0.24, 0.84));
+    for (const sx of [-pillarHalfSpan, pillarHalfSpan]) {
+      const p = new THREE.Mesh(pillarGeo, frameMat);
+      p.position.set(sx, pillarCenterY, 0);
+      p.castShadow = true;
+      const foot = new THREE.Mesh(footGeo, frameMat);
+      foot.position.set(sx, 0.12, 0);
+      g.add(p, foot);
+    }
+    const beam = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(pillarHalfSpan * 2 + 0.9, 0.54, 0.58)), frameMat);
     beam.position.set(0, pillarTopY, 0);
     beam.castShadow = true;
-    g.add(lp, rp, beam);
+    // Top pulley drum & bearing bracket mounted cleanly under the crossbar
+    const pulleyHousing = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.1, 0.82, 0.86)), steelMat);
+    pulleyHousing.position.set(0, pillarTopY - 0.12, 0);
+    const pulleyWheelGeo = built.trackGeometry(new THREE.CylinderGeometry(0.5, 0.5, 0.42, 16));
+    pulleyWheelGeo.rotateX(Math.PI / 2);
+    const pulleyWheel = new THREE.Mesh(pulleyWheelGeo, hazardMat);
+    pulleyWheel.position.set(0, pillarTopY - 0.25, 0);
+    g.add(beam, pulleyHousing, pulleyWheel);
     built.group.add(g);
 
-    // Solid cylinder colliders on both gantry pillars so the player ball can NEVER clip through them!
     for (const s of [-1, 1]) {
       physics.addStaticCylinder(
         obs.position.x + r.x * s * pillarHalfSpan,
         obs.position.y + pillarCenterY,
         obs.position.z + r.z * s * pillarHalfSpan,
         pillarH * 0.5,
-        0.36,
+        0.32,
         0.3,
         0.3
       );
     }
 
-    const pivotY = obs.position.y + pillarTopY;
-    const armLen = 5.95;
-    const ballRadius = 1.05;
+    const pivotY = obs.position.y + pillarTopY - 0.25;
+    const armLen = 5.75;
+    const ballRadius = 1.02;
 
     const pivotGroup = new THREE.Group();
     pivotGroup.position.set(obs.position.x, pivotY, obs.position.z);
     pivotGroup.rotation.y = obs.yaw;
 
-    const rodGeo = built.trackGeometry(new THREE.CylinderGeometry(0.11, 0.11, armLen, 10));
-    const rod = new THREE.Mesh(rodGeo, frameMat);
-    rod.position.y = -armLen * 0.5;
-    pivotGroup.add(rod);
+    // Segmented steel chain-link rod connecting pulley to wrecking ball
+    const linkGeo = built.trackGeometry(new THREE.TorusGeometry(0.18, 0.055, 6, 12));
+    for (let li = 0; li < 11; li++) {
+      const link = new THREE.Mesh(linkGeo, steelMat);
+      link.position.y = -0.55 - li * 0.4;
+      if (li % 2 === 1) link.rotation.y = Math.PI / 2;
+      pivotGroup.add(link);
+    }
+    const coreRod = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.08, 0.08, armLen - 0.8, 8)), frameMat);
+    coreRod.position.y = -(armLen - 0.8) * 0.5;
+    pivotGroup.add(coreRod);
 
-    const sphereGeo = built.trackGeometry(new THREE.SphereGeometry(ballRadius, 20, 16));
-    const sphereMat = built.trackMaterial(
-      new THREE.MeshStandardMaterial({
-        color: 0xef4444,
-        emissive: 0x7f1d1d,
-        emissiveIntensity: 0.25,
-        roughness: 0.22,
-        metalness: 0.15,
-      })
+    // Banded riveted metallic wrecking ball!
+    const wreckBall = new THREE.Mesh(
+      built.trackGeometry(new THREE.SphereGeometry(ballRadius, 22, 16)),
+      built.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          color: 0x1f2937,
+          emissive: 0x111827,
+          emissiveIntensity: 0.2,
+          roughness: 0.28,
+          metalness: 0.72,
+        })
+      )
     );
-    const wreckBall = new THREE.Mesh(sphereGeo, sphereMat);
     wreckBall.position.y = -armLen;
     wreckBall.castShadow = true;
+    const collar = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.32, 0.42, 0.35, 12)), steelMat);
+    collar.position.y = ballRadius - 0.05;
+    const stripeMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+    const eqBand = new THREE.Mesh(built.trackGeometry(new THREE.TorusGeometry(ballRadius * 0.99, 0.09, 8, 22)), stripeMat);
+    eqBand.rotation.x = Math.PI / 2;
+    const sideBand = new THREE.Mesh(
+      built.trackGeometry(new THREE.TorusGeometry(ballRadius * 0.99, 0.08, 8, 22)),
+      built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xf97316 }))
+    );
+    sideBand.rotation.y = Math.PI / 2;
+    wreckBall.add(collar, eqBand, sideBand);
     pivotGroup.add(wreckBall);
-
-    const stripeGeo = built.trackGeometry(new THREE.TorusGeometry(ballRadius * 0.98, 0.08, 8, 20));
-    const stripeMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfde047 }));
-    const stripe = new THREE.Mesh(stripeGeo, stripeMat);
-    stripe.rotation.x = Math.PI / 2;
-    wreckBall.add(stripe);
     built.group.add(pivotGroup);
 
-    // Mathematically guarantee the wrecking ball never touches either gantry pillar!
-    const maxSafeLat = Math.max(1.2, pillarHalfSpan - ballRadius - 0.55);
+    // Guarantee wrecking ball never clips either clamped gantry pillar!
+    const maxSafeLat = Math.max(0.85, pillarHalfSpan - ballRadius - 0.5);
     const maxSwing = Math.min(0.68, Math.asin(Math.min(0.95, maxSafeLat / armLen)));
     const getPos = (t: number) => {
       const ang = Math.sin(t * obs.speed + obs.phase) * maxSwing;
@@ -3544,29 +3670,73 @@ function buildObstacle(
       },
     });
   } else if (obs.kind === 'sliding_gate') {
-    // Two opposing glowing gate doors sliding symmetrically open & closed!
+    // Realistic armored industrial blast-doors on grounded steel gantry frame & floor slide rails!
     const doorW = obs.width * 0.42;
-    const geo = built.trackGeometry(new THREE.BoxGeometry(doorW, 1.9, 1.0));
-    const mat = built.trackMaterial(
-      new THREE.MeshStandardMaterial({
-        color: 0xa855f7,
-        emissive: 0x6b21a8,
-        emissiveIntensity: 0.35,
-        roughness: 0.25,
-        metalness: 0.2,
-      })
-    );
+    const baseY = obs.position.y - 0.95;
+    const frameHalf = Math.min(segWidth * 0.48, obs.width * 0.52);
     const q = yawToQuat(obs.yaw, 0);
+    const steelMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.68, roughness: 0.3 })
+    );
+    const railMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.78, roughness: 0.22 })
+    );
+    const doorMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ map: textures.industrialDoorTexture, roughness: 0.32, metalness: 0.48 })
+    );
+    const hazardMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ map: textures.hazardStripeTexture, roughness: 0.28, metalness: 0.22 })
+    );
+    const statusMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0x22d3ee }));
+
+    // Static grounded gantry frame: side housings, overhead header beam & floor guide rails!
+    const frame = new THREE.Group();
+    frame.position.set(obs.position.x, baseY, obs.position.z);
+    frame.quaternion.copy(q);
+    for (const sx of [-frameHalf, frameHalf]) {
+      const post = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.68, 2.55, 1.32)), steelMat);
+      post.position.set(sx, 1.275, 0);
+      const foot = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.92, 0.2, 1.56)), steelMat);
+      foot.position.set(sx, 0.1, 0);
+      frame.add(post, foot);
+    }
+    const header = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(frameHalf * 2 + 1.0, 0.44, 1.18)), steelMat);
+    header.position.set(0, 2.48, 0);
+    const headerLed = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(frameHalf * 1.4, 0.12, 1.24)), statusMat);
+    headerLed.position.set(0, 2.48, 0);
+    frame.add(header, headerLed);
+    for (const rz of [-0.46, 0.46]) {
+      const rail = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(frameHalf * 2 + 0.3, 0.08, 0.14)), railMat);
+      rail.position.set(0, 0.04, rz);
+      frame.add(rail);
+    }
+    built.group.add(frame);
+
+    const doorGeo = built.trackGeometry(new THREE.BoxGeometry(doorW - 0.18, 1.85, 0.85));
+    const edgeGeo = built.trackGeometry(new THREE.BoxGeometry(0.22, 1.9, 0.94));
+    const shoeGeo = built.trackGeometry(new THREE.BoxGeometry(doorW, 0.16, 1.02));
+    const ledGeo = built.trackGeometry(new THREE.BoxGeometry(0.08, 1.42, 0.98));
 
     for (const side of [-1, 1]) {
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.castShadow = true;
-      mesh.quaternion.copy(q);
-      built.group.add(mesh);
+      const doorGroup = new THREE.Group();
+      const panel = new THREE.Mesh(doorGeo, doorMat);
+      panel.castShadow = true;
+      panel.position.x = side * 0.09;
+      const bumper = new THREE.Mesh(edgeGeo, hazardMat);
+      bumper.position.x = -side * (doorW * 0.5 - 0.11);
+      const botShoe = new THREE.Mesh(shoeGeo, steelMat);
+      botShoe.position.y = -0.86;
+      const topShoe = new THREE.Mesh(shoeGeo, steelMat);
+      topShoe.position.y = 0.96;
+      const led = new THREE.Mesh(ledGeo, statusMat);
+      led.position.x = -side * (doorW * 0.5 - 0.3);
+      doorGroup.add(panel, bumper, botShoe, topShoe, led);
+      doorGroup.quaternion.copy(q);
+      built.group.add(doorGroup);
 
       const getDoorPos = (t: number) => {
-        // Cycles cleanly between wide open gap and narrow challenge gap (never 100% impassable)
-        const wave = 0.5 + 0.5 * Math.sin(t * obs.speed + obs.phase);
+        // Smooth hydraulic duty cycle (glides open, holds briefly, closes to passable gap)
+        const wave = 0.5 + 0.5 * Math.tanh(2.1 * Math.sin(t * obs.speed + obs.phase));
         const centerOffset = obs.width * 0.23 + wave * (obs.width * 0.34);
         return {
           x: obs.position.x + r.x * side * centerOffset,
@@ -3589,13 +3759,265 @@ function buildObstacle(
       );
 
       built.kinematicVisuals.push({
-        mesh,
+        mesh: doorGroup,
         update: (t: number) => {
           const p = getDoorPos(t);
-          mesh.position.set(p.x, p.y, p.z);
+          doorGroup.position.set(p.x, p.y, p.z);
         },
       });
     }
+  } else if (obs.kind === 'spinning_wheel') {
+    // Vertical 4-paddle Ferris/paddle wheel mounted on twin deck-bolted steel A-frames across the track!
+    const baseY = obs.position.y;
+    const wheelR = 2.05;
+    const hubY = baseY + wheelR + 0.52;
+    const halfSpan = Math.min(segWidth * 0.46, obs.width * 0.47);
+    const paddleLen = Math.max(1.8, halfSpan * 2 - 0.42);
+    const yawQuat = yawToQuat(obs.yaw, 0);
+    const xAxis = new THREE.Vector3(1, 0, 0);
+
+    const steelMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.3 })
+    );
+    const rimMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.72, roughness: 0.25 })
+    );
+    const hazardMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ map: textures.hazardStripeTexture, roughness: 0.26, metalness: 0.22 })
+    );
+    const glowCapMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfb923c }));
+
+    // Static deck-bolted A-frame axle stands at ±halfSpan
+    const standGroup = new THREE.Group();
+    standGroup.position.set(obs.position.x, baseY, obs.position.z);
+    standGroup.quaternion.copy(yawQuat);
+    const legH = Math.hypot(hubY - baseY, 1.05);
+    const legGeo = built.trackGeometry(new THREE.CylinderGeometry(0.14, 0.19, legH, 10));
+    const footGeo = built.trackGeometry(new THREE.BoxGeometry(0.54, 0.2, 0.54));
+    const hubDrumGeo = built.trackGeometry(new THREE.CylinderGeometry(0.42, 0.42, 0.44, 14));
+    hubDrumGeo.rotateZ(Math.PI / 2);
+    for (const sx of [-halfSpan, halfSpan]) {
+      for (const lz of [-1, 1]) {
+        const leg = new THREE.Mesh(legGeo, steelMat);
+        leg.position.set(sx, (hubY - baseY) * 0.5, lz * 0.52);
+        leg.rotation.x = -lz * Math.atan2(1.05, hubY - baseY);
+        const foot = new THREE.Mesh(footGeo, steelMat);
+        foot.position.set(sx, 0.1, lz * 1.02);
+        standGroup.add(leg, foot);
+      }
+      const bearing = new THREE.Mesh(hubDrumGeo, steelMat);
+      bearing.position.set(sx, hubY - baseY, 0);
+      standGroup.add(bearing);
+      physics.addStaticCylinder(
+        obs.position.x + r.x * sx,
+        baseY + (hubY - baseY) * 0.5,
+        obs.position.z + r.z * sx,
+        (hubY - baseY) * 0.5,
+        0.24,
+        0.3,
+        0.3
+      );
+    }
+    built.group.add(standGroup);
+
+    // Rotating wheel frame (axle + twin steel rims + 4 spoke pairs)
+    const wheelFrame = new THREE.Group();
+    wheelFrame.position.set(obs.position.x, hubY, obs.position.z);
+    wheelFrame.quaternion.copy(yawQuat);
+    const axleGeo = built.trackGeometry(new THREE.CylinderGeometry(0.18, 0.18, halfSpan * 2 + 0.1, 12));
+    axleGeo.rotateZ(Math.PI / 2);
+    wheelFrame.add(new THREE.Mesh(axleGeo, rimMat));
+    const rimGeo = built.trackGeometry(new THREE.TorusGeometry(wheelR, 0.13, 10, 28));
+    rimGeo.rotateY(Math.PI / 2);
+    const spokeGeo = built.trackGeometry(new THREE.BoxGeometry(0.14, wheelR * 2, 0.14));
+    for (const side of [-1, 1]) {
+      const rx = side * Math.max(0.4, halfSpan - 0.24);
+      const rim = new THREE.Mesh(rimGeo, rimMat);
+      rim.position.x = rx;
+      wheelFrame.add(rim);
+      for (let si = 0; si < 2; si++) {
+        const sp = new THREE.Mesh(spokeGeo, steelMat);
+        sp.position.x = rx;
+        sp.rotation.x = si * (Math.PI / 2);
+        wheelFrame.add(sp);
+      }
+    }
+    built.group.add(wheelFrame);
+    built.kinematicVisuals.push({
+      mesh: wheelFrame,
+      update: (t: number) => {
+        const rotX = -(t * obs.speed + obs.phase);
+        const q = yawQuat.clone().multiply(new THREE.Quaternion().setFromAxisAngle(xAxis, rotX));
+        wheelFrame.quaternion.copy(q);
+      },
+    });
+
+    // 4 solid kinematic paddle beams synced mathematically to the spinning wheel!
+    const paddleGeo = built.trackGeometry(new THREE.BoxGeometry(paddleLen, 0.52, 0.52));
+    const pCapGeo = built.trackGeometry(new THREE.BoxGeometry(0.18, 0.58, 0.58));
+    for (let k = 0; k < 4; k++) {
+      const paddleGroup = new THREE.Group();
+      const beam = new THREE.Mesh(paddleGeo, hazardMat);
+      beam.castShadow = true;
+      paddleGroup.add(beam);
+      for (const side of [-1, 1]) {
+        const ec = new THREE.Mesh(pCapGeo, glowCapMat);
+        ec.position.x = side * (paddleLen * 0.5);
+        paddleGroup.add(ec);
+      }
+      built.group.add(paddleGroup);
+
+      const getPaddleState = (t: number) => {
+        const a = t * obs.speed + obs.phase + k * (Math.PI / 2);
+        const alongF = Math.cos(a) * wheelR;
+        const upY = Math.sin(a) * wheelR;
+        const q = yawQuat.clone().multiply(new THREE.Quaternion().setFromAxisAngle(xAxis, -a));
+        return {
+          x: obs.position.x + f.x * alongF,
+          y: hubY + upY,
+          z: obs.position.z + f.z * alongF,
+          qx: q.x,
+          qy: q.y,
+          qz: q.z,
+          qw: q.w,
+        };
+      };
+
+      const init = getPaddleState(0);
+      physics.addKinematicBox(
+        init.x,
+        init.y,
+        init.z,
+        paddleLen * 0.5,
+        0.26,
+        0.26,
+        0.25,
+        0.5,
+        { x: init.qx, y: init.qy, z: init.qz, w: init.qw },
+        getPaddleState
+      );
+
+      built.kinematicVisuals.push({
+        mesh: paddleGroup,
+        update: (t: number) => {
+          const st = getPaddleState(t);
+          paddleGroup.position.set(st.x, st.y, st.z);
+          paddleGroup.quaternion.set(st.qx, st.qy, st.qz, st.qw);
+        },
+      });
+    }
+  } else if (obs.kind === 'windmill_blades') {
+    // Low-clearance horizontal 4-blade windmill rotor! Jump over the blades OR weave cleanly between quadrants!
+    const baseY = obs.position.y;
+    const bladeY = baseY + 0.56;
+    const bladeSpan = Math.min(segWidth * 0.92, obs.width);
+    const armLen = bladeSpan * 0.5;
+    const themeId = built.definition.theme;
+    const steelMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.62, roughness: 0.34 })
+    );
+    const sparMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color:
+          themeId === 'rocket'
+            ? 0x0ea5e9
+            : themeId === 'space'
+              ? 0xa855f7
+              : themeId === 'lego'
+                ? 0xef4444
+                : 0x92400e,
+        emissive: themeId === 'rocket' ? 0x0369a1 : themeId === 'space' ? 0x6b21a8 : 0x000000,
+        emissiveIntensity: themeId === 'rocket' || themeId === 'space' ? 0.38 : 0,
+        roughness: 0.42,
+      })
+    );
+    const sailMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color:
+          themeId === 'rocket'
+            ? 0xfb923c
+            : themeId === 'space'
+              ? 0x22d3ee
+              : themeId === 'lego'
+                ? 0xfacc15
+                : 0xfef3c7,
+        emissive: themeId === 'rocket' ? 0xc2410c : themeId === 'space' ? 0x0891b2 : 0x000000,
+        emissiveIntensity: themeId === 'rocket' || themeId === 'space' ? 0.32 : 0,
+        roughness: 0.55,
+      })
+    );
+    const tipMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: themeId === 'rocket' ? 0x38bdf8 : 0xfacc15 }));
+
+    // Central bolted mill pedestal + conical rotor cap
+    const pedestal = new THREE.Group();
+    pedestal.position.set(obs.position.x, baseY, obs.position.z);
+    const flange = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.76, 0.88, 0.16, 12)), steelMat);
+    flange.position.y = 0.08;
+    const tower = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.46, 0.62, 1.38, 12)), steelMat);
+    tower.position.y = 0.72;
+    const cap = new THREE.Mesh(built.trackGeometry(new THREE.ConeGeometry(0.58, 0.62, 12)), sparMat);
+    cap.position.y = 1.66;
+    pedestal.add(flange, tower, cap);
+    built.group.add(pedestal);
+    physics.addStaticCylinder(obs.position.x, baseY + 0.72, obs.position.z, 0.72, 0.52, 0.25, 0.35);
+
+    // 4 sculpted horizontal windmill sail blades rotating smoothly in the XZ plane!
+    const rotorGroup = new THREE.Group();
+    rotorGroup.position.set(obs.position.x, bladeY, obs.position.z);
+    const sparGeo = built.trackGeometry(new THREE.BoxGeometry(armLen, 0.32, 0.24));
+    const sailGeo = built.trackGeometry(new THREE.BoxGeometry(armLen * 0.68, 0.16, 0.62));
+    const slatGeo = built.trackGeometry(new THREE.BoxGeometry(0.08, 0.22, 0.68));
+    const tipGeo = built.trackGeometry(new THREE.BoxGeometry(0.24, 0.38, 0.52));
+    for (let bi = 0; bi < 4; bi++) {
+      const a = (bi * Math.PI) / 2;
+      const arm = new THREE.Group();
+      arm.rotation.y = a;
+      const spar = new THREE.Mesh(sparGeo, sparMat);
+      spar.position.x = armLen * 0.5;
+      spar.castShadow = true;
+      const sail = new THREE.Mesh(sailGeo, sailMat);
+      sail.position.set(armLen * 0.58, 0, 0.22);
+      sail.rotation.x = 0.14;
+      arm.add(spar, sail);
+      for (const frac of [0.34, 0.54, 0.74]) {
+        const slat = new THREE.Mesh(slatGeo, sparMat);
+        slat.position.set(armLen * frac, 0, 0.22);
+        arm.add(slat);
+      }
+      const tip = new THREE.Mesh(tipGeo, tipMat);
+      tip.position.set(armLen - 0.1, 0, 0.08);
+      arm.add(tip);
+      rotorGroup.add(arm);
+    }
+    built.group.add(rotorGroup);
+
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    for (let cross = 0; cross < 2; cross++) {
+      const getBladeState = (t: number) => {
+        const ang = t * obs.speed + obs.phase + cross * (Math.PI / 2);
+        const q = new THREE.Quaternion().setFromAxisAngle(yAxis, ang);
+        return { x: obs.position.x, y: bladeY, z: obs.position.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w };
+      };
+      physics.addKinematicBox(
+        obs.position.x,
+        bladeY,
+        obs.position.z,
+        armLen,
+        0.22,
+        0.24,
+        0.2,
+        0.45,
+        undefined,
+        getBladeState
+      );
+    }
+    built.kinematicVisuals.push({
+      mesh: rotorGroup,
+      update: (t: number) => {
+        const ang = t * obs.speed + obs.phase;
+        rotorGroup.rotation.y = ang;
+      },
+    });
   } else if (obs.kind === 'wind_fan') {
     // Giant colorful spinning wind fan pushing a gentle sideways breeze across the track!
     const side = obs.phase >= 0 ? -1 : 1; // fan sits on left (-1) blowing right (+1), or vice versa
@@ -3615,7 +4037,16 @@ function buildObstacle(
     const standGeo = built.trackGeometry(new THREE.CylinderGeometry(0.32, 0.48, 2.0, 12));
     const stand = new THREE.Mesh(standGeo, frameMat);
     stand.position.y = -2.0;
-    g.add(housing, stand);
+    // Deck-mounted steel bracket + protective circular grille spokes so turbine looks solid & realistic!
+    const bracket = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.56, 0.42, 2.35)), frameMat);
+    bracket.position.set(0, -1.8, -1.05);
+    const grilleBarGeo = built.trackGeometry(new THREE.CylinderGeometry(0.055, 0.055, 3.85, 6));
+    const gr1 = new THREE.Mesh(grilleBarGeo, frameMat);
+    gr1.position.z = 0.26;
+    const gr2 = new THREE.Mesh(grilleBarGeo, frameMat);
+    gr2.rotation.z = Math.PI / 2;
+    gr2.position.z = 0.26;
+    g.add(housing, stand, bracket, gr1, gr2);
 
     const blades = new THREE.Group();
     const bladeGeo = built.trackGeometry(new THREE.BoxGeometry(0.62, 1.75, 0.14));
@@ -3740,18 +4171,62 @@ function buildObstacle(
           });
         });
       }
-    } else {
-      // 3-2-1 Pyramid of 6 colorful toy blocks (or glowing sci-fi / magma crates!)
+    } else if (themeId === 'rocket') {
+      // 3-2-1 Pyramid of 6 mini Rocket League metallic soccer balls!
       built.pinGroups.set(groupId, {
         id: groupId,
         total: 6,
         knocked: 0,
         strikeAwarded: false,
         center: new THREE.Vector3(obs.position.x, obs.position.y + 1.2, obs.position.z),
-        label: '💥 SMASH! +5 ⭐',
+        label: '⚽ MÅL-SMASH! +5 ⭐',
+      });
+      const rBall = 0.48;
+      const ballGeo = built.trackGeometry(new THREE.SphereGeometry(rBall, 14, 10));
+      const ballMat = built.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          map: textures.rocketBallTexture,
+          metalness: 0.55,
+          roughness: 0.24,
+        })
+      );
+      const rows = [
+        { y: rBall, lats: [-rBall * 2.15, 0, rBall * 2.15] },
+        { y: rBall * 2.75, lats: [-rBall * 1.08, rBall * 1.08] },
+        { y: rBall * 4.5, lats: [0] },
+      ];
+      for (const row of rows) {
+        for (const lat of row.lats) {
+          const bx = obs.position.x + r.x * lat;
+          const by = obs.position.y + row.y;
+          const bz = obs.position.z + r.z * lat;
+          const mesh = new THREE.Mesh(ballGeo, ballMat);
+          mesh.position.set(bx, by, bz);
+          mesh.castShadow = true;
+          built.group.add(mesh);
+          const entry = physics.addDynamicSphere(bx, by, bz, rBall, 0.35);
+          built.pins.push({
+            entry,
+            mesh,
+            spawnPos: new THREE.Vector3(bx, by, bz),
+            knocked: false,
+            groupId,
+          });
+        }
+      }
+    } else {
+      // 3-2-1 Pyramid of 6 colorful toy blocks (genuine studded 2x2 LEGO bricks on 'lego'!)
+      built.pinGroups.set(groupId, {
+        id: groupId,
+        total: 6,
+        knocked: 0,
+        strikeAwarded: false,
+        center: new THREE.Vector3(obs.position.x, obs.position.y + 1.2, obs.position.z),
+        label: themeId === 'lego' ? '🧩 KLODS-SMASH! +5 ⭐' : '💥 SMASH! +5 ⭐',
       });
       const size = 0.86;
       const boxGeo = built.trackGeometry(new THREE.BoxGeometry(size, size, size));
+      const studGeo = themeId === 'lego' ? built.trackGeometry(new THREE.CylinderGeometry(0.14, 0.14, 0.14, 10)) : null;
       const palette =
         themeId === 'space'
           ? [0x22d3ee, 0xa855f7, 0x3b82f6]
@@ -3759,7 +4234,7 @@ function buildObstacle(
             ? [0x44403c, 0x292524, 0xf97316]
             : themeId === 'blocks'
               ? [0xdc2626, 0xfef2f2, 0xb45309, 0xfacc15, 0xdc2626, 0xf59e0b]
-              : [0xef4444, 0xfacc15, 0x3b82f6, 0x22c55e, 0xf97316, 0xa855f7];
+              : [0xef4444, 0xfacc15, 0x2563eb, 0x22c55e, 0xf97316, 0xa855f7];
 
       const rows = [
         { y: size * 0.5, lats: [-size * 1.05, 0, size * 1.05] },
@@ -3778,12 +4253,19 @@ function buildObstacle(
               color: c,
               emissive: themeId === 'space' || (themeId === 'lava' && c === 0xf97316) ? c : 0x000000,
               emissiveIntensity: themeId === 'space' ? 0.35 : 0.25,
-              roughness: 0.35,
+              roughness: themeId === 'lego' ? 0.22 : 0.35,
             })
           );
           const mesh = new THREE.Mesh(boxGeo, mat);
           mesh.position.set(bx, by, bz);
           mesh.castShadow = true;
+          if (studGeo) {
+            for (const [sx, sz] of [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]]) {
+              const st = new THREE.Mesh(studGeo, mat);
+              st.position.set(sx, size * 0.5 + 0.06, sz);
+              mesh.add(st);
+            }
+          }
           built.group.add(mesh);
           const entry = physics.addDynamicBox(bx, by, bz, size * 0.5, size * 0.5, size * 0.5, 0.45);
           built.pins.push({
@@ -4631,8 +5113,584 @@ function buildThemeScenery(built: BuiltLevel, textures: TextureGenerator, lowPow
     }
   }
 
+  // === 1C. ICONIC LEGO-LAND WORLD ("LEGO-Land") ===
+  if (built.definition.theme === 'lego') {
+    const mkLegoMat = (color: number, roughness = 0.2, metalness = 0.06) =>
+      built.trackMaterial(new THREE.MeshStandardMaterial({ color, roughness, metalness }));
+
+    const lRed = mkLegoMat(0xef4444);
+    const lBlue = mkLegoMat(0x2563eb);
+    const lYellow = mkLegoMat(0xfacc15);
+    const lGreen = mkLegoMat(0x16a34a);
+    const lBrightGreen = mkLegoMat(0x22c55e);
+    const lOrange = mkLegoMat(0xf97316);
+    const lWhite = mkLegoMat(0xf8fafc);
+    const lGrey = mkLegoMat(0x94a3b8);
+    const lBlack = mkLegoMat(0x0f172a, 0.42);
+    const lPurple = mkLegoMat(0xa855f7);
+    const lFaceMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ map: textures.legoMinifigFaceTexture, roughness: 0.2 })
+    );
+    const lPalette = [lRed, lBlue, lYellow, lGreen, lOrange, lPurple];
+    const tmpM = new THREE.Matrix4();
+    const tmpP = new THREE.Vector3();
+    const tmpQ = new THREE.Quaternion();
+    const tmpS = new THREE.Vector3();
+
+    // Shared 3D cylindrical LEGO stud geometry (instanced per sculpture / baseplate!)
+    const studGeo = built.trackGeometry(new THREE.CylinderGeometry(0.32, 0.34, 0.24, 10));
+    const addStudGrid = (
+      parent: THREE.Group,
+      mat: THREE.Material,
+      cols: number,
+      rows: number,
+      spacing: number,
+      y: number,
+      ox = 0,
+      oz = 0
+    ) => {
+      const inst = new THREE.InstancedMesh(studGeo, mat, cols * rows);
+      let k = 0;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const sx = ox + (c - (cols - 1) * 0.5) * spacing;
+          const sz = oz + (r - (rows - 1) * 0.5) * spacing;
+          tmpM.compose(tmpP.set(sx, y, sz), tmpQ, tmpS.set(1, 1, 1));
+          inst.setMatrixAt(k++, tmpM);
+        }
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      parent.add(inst);
+    };
+
+    // Colorful stepped LEGO horizon brick skyline towers!
+    const hBrickGeo = built.trackGeometry(new THREE.BoxGeometry(18, 16, 18));
+    const hCapGeo = built.trackGeometry(new THREE.CylinderGeometry(2.8, 2.8, 2.2, 12));
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      let dist = horizonDist + (i % 3) * 18;
+      let mx = centerX + Math.cos(a) * dist;
+      let mz = centerZ + Math.sin(a) * dist;
+      const my = minTrackY - 22;
+      if (!isClearOfTrack(mx, my + 16, mz, 34, 120)) {
+        dist += 46;
+        mx = centerX + Math.cos(a) * dist;
+        mz = centerZ + Math.sin(a) * dist;
+      }
+      const stack = new THREE.Group();
+      const tiers = 2 + (i % 3);
+      for (let t = 0; t < tiers; t++) {
+        const bMat = lPalette[(i + t * 2) % lPalette.length];
+        const b = new THREE.Mesh(hBrickGeo, bMat);
+        b.position.y = 8 + t * 15.8;
+        stack.add(b);
+      }
+      const topMat = lPalette[(i + tiers * 2) % lPalette.length];
+      for (const [sx, sz] of [[-4.5, -4.5], [4.5, -4.5], [-4.5, 4.5], [4.5, 4.5]]) {
+        const st = new THREE.Mesh(hCapGeo, topMat);
+        st.position.set(sx, tiers * 15.8 + 1.1, sz);
+        stack.add(st);
+      }
+      stack.position.set(mx, my, mz);
+      built.group.add(stack);
+    }
+
+    // Giant Rainbow LEGO Brick Arch across the sunny sky!
+    const archCols = [lRed, lOrange, lYellow, lBrightGreen, lBlue, lPurple];
+    const archBlockGeo = built.trackGeometry(new THREE.BoxGeometry(7.2, 4.6, 5.4));
+    const archGroup = new THREE.Group();
+    const archSteps = 18;
+    for (let ai = 0; ai <= archSteps; ai++) {
+      const ang = (ai / archSteps) * Math.PI;
+      const rArch = 56;
+      const ab = new THREE.Mesh(archBlockGeo, archCols[Math.floor((ai / archSteps) * archCols.length) % archCols.length]);
+      ab.position.set(Math.cos(ang) * rArch, Math.sin(ang) * rArch * 0.72, 0);
+      ab.rotation.z = ang - Math.PI / 2;
+      archGroup.add(ab);
+    }
+    archGroup.position.set(centerX, maxTrackY - 8, centerZ - (maxTrackRadius + 70));
+    built.group.add(archGroup);
+
+    // Blocky white studded LEGO brick clouds!
+    const lcGeo = built.trackGeometry(new THREE.BoxGeometry(10, 2.8, 6.2));
+    const lcTopGeo = built.trackGeometry(new THREE.BoxGeometry(5.8, 2.2, 4.6));
+    const lcGroup = new THREE.Group();
+    for (let i = 0; i < 12; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      let cx = centerX + side * (30 + ((i * 21) % 44));
+      const cy = maxTrackY + 16 + (i % 3) * 5;
+      let cz = centerZ + 80 - i * 18;
+      if (!isClearOfTrack(cx, cy, cz, 12, 14)) {
+        cx += side * 26;
+        cz += 18;
+      }
+      const cg = new THREE.Group();
+      cg.add(new THREE.Mesh(lcGeo, lWhite));
+      const top = new THREE.Mesh(lcTopGeo, lWhite);
+      top.position.set((i % 2 === 0 ? 1 : -1) * 1.1, 2.3, 0);
+      cg.add(top);
+      cg.position.set(cx, cy, cz);
+      lcGroup.add(cg);
+    }
+    built.group.add(lcGroup);
+
+    // Giant Studded Yellow LEGO Sun!
+    const sunG = new THREE.Group();
+    sunG.add(new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(15, 15, 3.2)), built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfacc15 }))));
+    const sunStud = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(4.6, 4.6, 2.0, 16)), built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfef08a })));
+    sunStud.rotation.x = Math.PI / 2;
+    sunStud.position.z = 2.0;
+    sunG.add(sunStud);
+    sunG.position.set(centerX - 58, maxTrackY + 52, centerZ - (maxTrackRadius + 88));
+    built.group.add(sunG);
+
+    // Soft toy-blue sea plane underneath (renderOrder = -10, depthWrite: false!)
+    const legoSeaGeo = built.trackGeometry(new THREE.PlaneGeometry(520, 520));
+    legoSeaGeo.rotateX(-Math.PI / 2);
+    const legoSea = new THREE.Mesh(
+      legoSeaGeo,
+      built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.55, depthWrite: false }))
+    );
+    legoSea.renderOrder = -10;
+    legoSea.position.set(centerX, minTrackY - 30, centerZ);
+    built.group.add(legoSea);
+
+    // Floating Studded LEGO Baseplate Islands with 5 iconic 3D LEGO Sculptures!
+    const baseGeo = built.trackGeometry(new THREE.BoxGeometry(10.5, 1.4, 10.5));
+    const subGeo = built.trackGeometry(new THREE.BoxGeometry(8.2, 2.2, 8.2));
+    const baseBottomGeo = built.trackGeometry(new THREE.BoxGeometry(5.6, 1.8, 5.6));
+
+    for (let i = 1; i < segs.length - 1; i += 2) {
+      const s = segs[i];
+      const baseSide = i % 4 === 1 ? -1 : 1;
+      const r = rightDir(s.startYaw);
+      const baseDist = s.width * 0.5 + 15 + (i % 3) * 5;
+      const py = s.mid.y - 4.2;
+      let px: number | null = null;
+      let pz: number | null = null;
+      for (const [ts, td] of [[baseSide, baseDist], [-baseSide, baseDist], [baseSide, baseDist + 13], [-baseSide, baseDist + 13]] as Array<[number, number]>) {
+        const tx = s.mid.x + r.x * ts * td;
+        const tz = s.mid.z + r.z * ts * td;
+        if (isClearOfTrack(tx, py + 4, tz, 11, 16)) {
+          px = tx;
+          pz = tz;
+          break;
+        }
+      }
+      if (px === null || pz === null) continue;
+
+      const isl = new THREE.Group();
+      const plate = new THREE.Mesh(baseGeo, lBrightGreen);
+      const sub = new THREE.Mesh(subGeo, lBlue);
+      sub.position.y = -1.8;
+      const bot = new THREE.Mesh(baseBottomGeo, lRed);
+      bot.position.y = -3.8;
+      isl.add(plate, sub, bot);
+      addStudGrid(isl, lBrightGreen, 6, 6, 1.55, 0.8);
+
+      const variant = Math.floor(i / 2) % 5;
+      const sculp = new THREE.Group();
+      sculp.position.y = 0.7;
+      sculp.rotation.y = Math.atan2(s.mid.x - px, s.mid.z - pz);
+
+      if (variant === 0) {
+        // 1. Giant Classic LEGO Minifigure facing the track!
+        const legGeo = built.trackGeometry(new THREE.BoxGeometry(1.15, 2.5, 1.2));
+        for (const lx of [-0.66, 0.66]) {
+          const leg = new THREE.Mesh(legGeo, lBlue);
+          leg.position.set(lx, 1.25, 0);
+          sculp.add(leg);
+        }
+        const hips = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.5, 0.55, 1.22)), lBlue);
+        hips.position.y = 2.65;
+        const torso = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.6, 2.4, 1.25)), lRed);
+        torso.position.y = 4.1;
+        const armGeo = built.trackGeometry(new THREE.BoxGeometry(0.75, 2.0, 0.75));
+        for (const side of [-1, 1]) {
+          const arm = new THREE.Mesh(armGeo, lYellow);
+          arm.position.set(side * 1.68, 4.1, 0.25);
+          arm.rotation.z = side * 0.22;
+          arm.rotation.x = -0.35;
+          sculp.add(arm);
+          const hand = new THREE.Mesh(built.trackGeometry(new THREE.TorusGeometry(0.32, 0.14, 8, 12, Math.PI * 1.4)), lYellow);
+          hand.position.set(side * 1.92, 3.05, 0.68);
+          sculp.add(hand);
+        }
+        const neck = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.55, 0.55, 0.45, 12)), lYellow);
+        neck.position.y = 5.45;
+        const head = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.95, 0.95, 1.7, 18)), lFaceMat);
+        head.position.y = 6.45;
+        // Rotate head so smiling face looks forward along +Z
+        head.rotation.y = -Math.PI / 2;
+        const topStud = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.52, 0.52, 0.42, 14)), lYellow);
+        topStud.position.y = 7.45;
+        sculp.add(hips, torso, neck, head, topStud);
+      } else if (variant === 1) {
+        // 2. LEGO Medieval Brick Castle Tower with battlements, yellow gate & red flag!
+        const cWall = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(5.6, 4.6, 5.6)), lGrey);
+        cWall.position.y = 2.3;
+        const gate = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.0, 2.5, 5.82)), lYellow);
+        gate.position.y = 1.25;
+        const door = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.3, 1.9, 5.9)), lBlack);
+        door.position.y = 0.95;
+        const upper = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(4.0, 3.0, 4.0)), lWhite);
+        upper.position.y = 6.1;
+        sculp.add(cWall, gate, door, upper);
+        // Brick battlements (merlons)
+        const merlonGeo = built.trackGeometry(new THREE.BoxGeometry(1.1, 1.0, 1.1));
+        for (const [mx, mz] of [[-2.2, -2.2], [2.2, -2.2], [-2.2, 2.2], [2.2, 2.2], [0, -2.2], [0, 2.2]]) {
+          const m = new THREE.Mesh(merlonGeo, lGrey);
+          m.position.set(mx, 5.05, mz);
+          sculp.add(m);
+        }
+        const roof = new THREE.Mesh(built.trackGeometry(new THREE.ConeGeometry(2.6, 2.6, 4)), lBlue);
+        roof.rotation.y = Math.PI / 4;
+        roof.position.y = 8.9;
+        const pole = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(0.1, 0.1, 2.2, 8)), lYellow);
+        pole.position.y = 10.6;
+        const flag = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.4, 0.9, 0.16)), lRed);
+        flag.position.set(0.7, 11.2, 0);
+        sculp.add(roof, pole, flag);
+      } else if (variant === 2) {
+        // 3. Classic LEGO Space Rocket with fins & orange/yellow flame bricks!
+        const rFlame1 = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.8, 1.2, 1.8)), lOrange);
+        rFlame1.position.y = 0.6;
+        const rFlame2 = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.1, 1.0, 1.1)), lYellow);
+        rFlame2.position.y = 1.6;
+        const body1 = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.4, 3.6, 2.4)), lWhite);
+        body1.position.y = 3.6;
+        const stripe = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.55, 1.2, 2.55)), lBlue);
+        stripe.position.y = 5.4;
+        const cockpit = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.2, 1.1, 2.62)), lYellow);
+        cockpit.position.y = 4.2;
+        const nose = new THREE.Mesh(built.trackGeometry(new THREE.ConeGeometry(1.8, 3.0, 4)), lRed);
+        nose.rotation.y = Math.PI / 4;
+        nose.position.y = 7.5;
+        sculp.add(rFlame1, rFlame2, body1, stripe, cockpit, nose);
+        const finGeo = built.trackGeometry(new THREE.BoxGeometry(1.3, 2.6, 0.55));
+        for (let fi = 0; fi < 4; fi++) {
+          const fin = new THREE.Mesh(finGeo, lRed);
+          const ang = (fi * Math.PI) / 2;
+          fin.position.set(Math.cos(ang) * 1.65, 2.5, Math.sin(ang) * 1.65);
+          fin.rotation.y = -ang;
+          sculp.add(fin);
+        }
+      } else if (variant === 3) {
+        // 4. LEGO Brick T-Rex Dinosaur with white brick teeth & yellow eyes!
+        const tail = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.6, 1.3, 3.2)), lGreen);
+        tail.position.set(0, 2.2, -2.5);
+        for (const lx of [-1.0, 1.0]) {
+          const leg = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.1, 2.2, 1.4)), lGreen);
+          leg.position.set(lx, 1.1, -0.3);
+          sculp.add(leg);
+        }
+        const torso = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.6, 2.5, 3.0)), lBrightGreen);
+        torso.position.set(0, 3.2, 0.2);
+        const belly = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.8, 1.8, 0.4)), lYellow);
+        belly.position.set(0, 3.0, 1.68);
+        const head = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.4, 2.0, 3.1)), lBrightGreen);
+        head.position.set(0, 5.2, 1.4);
+        const jaw = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.1, 0.7, 2.2)), lGreen);
+        jaw.position.set(0, 4.0, 2.0);
+        const teeth = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(1.8, 0.36, 0.32)), lWhite);
+        teeth.position.set(0, 4.3, 2.9);
+        for (const ex of [-1.22, 1.22]) {
+          const eye = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.18, 0.6, 0.6)), lYellow);
+          eye.position.set(ex, 5.55, 2.1);
+          const pup = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(0.22, 0.28, 0.28)), lBlack);
+          pup.position.set(ex, 5.55, 2.22);
+          sculp.add(eye, pup);
+        }
+        sculp.add(tail, torso, belly, head, jaw, teeth);
+      } else {
+        // 5. Chunky LEGO Brick Race Car + Giant Primary-Color Brick Stack!
+        const carBase = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.8, 1.1, 5.2)), lRed);
+        carBase.position.set(-1.3, 1.0, 0);
+        const carCab = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.4, 1.2, 2.3)), lYellow);
+        carCab.position.set(-1.3, 2.1, -0.3);
+        const wing = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(3.1, 0.35, 0.9)), lBlue);
+        wing.position.set(-1.3, 2.1, -2.25);
+        const wheelGeo = built.trackGeometry(new THREE.CylinderGeometry(0.65, 0.65, 0.55, 14));
+        wheelGeo.rotateZ(Math.PI / 2);
+        for (const [wx, wz] of [[-2.75, -1.6], [0.15, -1.6], [-2.75, 1.6], [0.15, 1.6]]) {
+          const wh = new THREE.Mesh(wheelGeo, lBlack);
+          wh.position.set(wx, 0.65, wz);
+          sculp.add(wh);
+        }
+        // Giant stacked 2x4 LEGO bricks next to the car!
+        const stackGeo = built.trackGeometry(new THREE.BoxGeometry(2.8, 1.4, 1.8));
+        for (let bi = 0; bi < 4; bi++) {
+          const br = new THREE.Mesh(stackGeo, [lBlue, lYellow, lRed, lPurple][bi]);
+          br.position.set(2.3, 0.7 + bi * 1.42, (bi % 2 === 0 ? -0.4 : 0.4));
+          sculp.add(br);
+        }
+        addStudGrid(sculp, lPurple, 2, 1, 1.1, 6.45, 2.3, 0.4);
+        sculp.add(carBase, carCab, wing);
+      }
+
+      isl.add(sculp);
+      isl.position.set(px, py, pz);
+      built.group.add(isl);
+      built.animatedProps.push({ obj: isl, baseY: py, phase: i * 0.7, speed: 0.48, bobAmp: 0.36 });
+    }
+  }
+
+  // === 1D. ROCKET ARENA STADIUM ("Rocket Arena" — DFH Stadium Circuit inspired!) ===
+  if (built.definition.theme === 'rocket') {
+    const steelMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.3 })
+    );
+    const darkDeckMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.55, roughness: 0.36 })
+    );
+    const neonBlueMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    const neonOrangeMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+    const whiteLedMat = built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+    const goldBoostMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.85,
+        roughness: 0.14,
+        metalness: 0.45,
+      })
+    );
+    const rlBallMat = built.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        map: textures.rocketBallTexture,
+        metalness: 0.62,
+        roughness: 0.22,
+      })
+    );
+    const jumbotronMat = built.trackMaterial(
+      new THREE.MeshBasicMaterial({ map: textures.rocketScoreboardTexture })
+    );
+
+    // Dark reflective stadium floor plane far below (renderOrder = -10, depthWrite: false!)
+    const floorGeo = built.trackGeometry(new THREE.PlaneGeometry(540, 540));
+    floorGeo.rotateX(-Math.PI / 2);
+    const floor = new THREE.Mesh(
+      floorGeo,
+      built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0x091326, transparent: true, opacity: 0.72, depthWrite: false }))
+    );
+    floor.renderOrder = -10;
+    floor.position.set(centerX, minTrackY - 30, centerZ);
+    built.group.add(floor);
+
+    // Giant futuristic Stadium Hex-Dome Arches wrapping around the arena horizon!
+    const archR = maxTrackRadius + 78;
+    const archGeo = built.trackGeometry(new THREE.TorusGeometry(archR, 2.2, 8, 40, Math.PI));
+    const ledGeo = built.trackGeometry(new THREE.TorusGeometry(archR - 2.4, 0.55, 6, 40, Math.PI));
+    for (let ai = 0; ai < 4; ai++) {
+      const ag = new THREE.Group();
+      const main = new THREE.Mesh(archGeo, steelMat);
+      const led = new THREE.Mesh(ledGeo, ai % 2 === 0 ? neonBlueMat : neonOrangeMat);
+      ag.add(main, led);
+      ag.position.set(centerX, minTrackY - 12, centerZ);
+      ag.rotation.y = (ai * Math.PI) / 4;
+      built.group.add(ag);
+    }
+
+    // 6 Tall Stadium Floodlight Towers with glowing white LED banks & soft light beam cones!
+    const poleGeo = built.trackGeometry(new THREE.CylinderGeometry(1.4, 2.4, 68, 8));
+    const headGeo = built.trackGeometry(new THREE.BoxGeometry(14, 6.2, 3.2));
+    const beamGeo = built.trackGeometry(new THREE.ConeGeometry(22, 76, 12, 1, true));
+    const beamMat = built.trackMaterial(
+      new THREE.MeshBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.08,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    for (let ti = 0; ti < 6; ti++) {
+      const a = (ti / 6) * Math.PI * 2 + 0.25;
+      let dist = horizonDist - 8;
+      let tx = centerX + Math.cos(a) * dist;
+      let tz = centerZ + Math.sin(a) * dist;
+      if (!isClearOfTrack(tx, minTrackY + 20, tz, 26, 120)) {
+        dist += 40;
+        tx = centerX + Math.cos(a) * dist;
+        tz = centerZ + Math.sin(a) * dist;
+      }
+      const tower = new THREE.Group();
+      const pole = new THREE.Mesh(poleGeo, steelMat);
+      pole.position.y = 34;
+      const head = new THREE.Mesh(headGeo, whiteLedMat);
+      head.position.y = 69;
+      head.rotation.y = Math.atan2(centerX - tx, centerZ - tz);
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.position.y = 40;
+      beam.rotation.z = 0.28;
+      tower.add(pole, head, beam);
+      tower.position.set(tx, minTrackY - 26, tz);
+      built.group.add(tower);
+    }
+
+    // Floating holographic Stadium Scoreboard Jumbotron ahead of the horizon!
+    const sbFrame = new THREE.Group();
+    sbFrame.add(new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(58, 23, 3.2)), steelMat));
+    const screen = new THREE.Mesh(built.trackGeometry(new THREE.PlaneGeometry(54, 19.5)), jumbotronMat);
+    screen.position.z = 1.7;
+    const screenBack = screen.clone();
+    screenBack.position.z = -1.7;
+    screenBack.rotation.y = Math.PI;
+    sbFrame.add(screen, screenBack);
+    const sbTrimB = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(28, 0.9, 3.8)), neonBlueMat);
+    sbTrimB.position.set(-14.5, -11.6, 0);
+    const sbTrimO = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(28, 0.9, 3.8)), neonOrangeMat);
+    sbTrimO.position.set(14.5, -11.6, 0);
+    sbFrame.add(sbTrimB, sbTrimO);
+    sbFrame.position.set(centerX, maxTrackY + 30, centerZ - (maxTrackRadius + 66));
+    built.group.add(sbFrame);
+
+    // Floating Rocket League Arena Platforms with 4 unmistakable setpieces!
+    const platGeo = built.trackGeometry(new THREE.CylinderGeometry(6.8, 5.4, 1.8, 6));
+    const rimGeo = built.trackGeometry(new THREE.TorusGeometry(6.65, 0.24, 6, 6));
+    rimGeo.rotateX(Math.PI / 2);
+
+    for (let i = 1; i < segs.length - 1; i += 2) {
+      const s = segs[i];
+      const baseSide = i % 4 === 1 ? -1 : 1;
+      const r = rightDir(s.startYaw);
+      const baseDist = s.width * 0.5 + 15 + (i % 3) * 5;
+      const py = s.mid.y - 4.2;
+      let px: number | null = null;
+      let pz: number | null = null;
+      for (const [ts, td] of [[baseSide, baseDist], [-baseSide, baseDist], [baseSide, baseDist + 13], [-baseSide, baseDist + 13]] as Array<[number, number]>) {
+        const tx = s.mid.x + r.x * ts * td;
+        const tz = s.mid.z + r.z * ts * td;
+        if (isClearOfTrack(tx, py + 4, tz, 11.5, 16)) {
+          px = tx;
+          pz = tz;
+          break;
+        }
+      }
+      if (px === null || pz === null) continue;
+
+      const isBlueTeam = Math.floor(i / 2) % 2 === 0;
+      const teamMat = isBlueTeam ? neonBlueMat : neonOrangeMat;
+      const teamBodyMat = built.trackMaterial(
+        new THREE.MeshStandardMaterial({
+          color: isBlueTeam ? 0x0284c7 : 0xea580c,
+          metalness: 0.45,
+          roughness: 0.24,
+        })
+      );
+
+      const isl = new THREE.Group();
+      isl.add(new THREE.Mesh(platGeo, darkDeckMat));
+      const rim = new THREE.Mesh(rimGeo, teamMat);
+      rim.position.y = 0.88;
+      isl.add(rim);
+
+      const variant = Math.floor(i / 2) % 4;
+      const sculp = new THREE.Group();
+      sculp.position.y = 0.9;
+      sculp.rotation.y = Math.atan2(s.mid.x - px, s.mid.z - pz);
+
+      if (variant === 0) {
+        // 1. Giant Spinning Rocket League Soccer Ball with glowing energy ring!
+        const ball = new THREE.Mesh(built.trackGeometry(new THREE.SphereGeometry(2.8, 22, 16)), rlBallMat);
+        ball.position.y = 3.4;
+        const ring = new THREE.Mesh(built.trackGeometry(new THREE.TorusGeometry(3.6, 0.16, 8, 28)), teamMat);
+        ring.position.y = 3.4;
+        ring.rotation.x = 0.45;
+        sculp.add(ball, ring);
+        built.animatedProps.push({ obj: ball, baseY: 3.4, phase: i, speed: 1.4, bobAmp: 0.25, spinY: 0.85 });
+      } else if (variant === 1) {
+        // 2. Octane-Style Rocket Battle-Car with rear spoiler, glowing rims & rocket thruster flames!
+        const car = new THREE.Group();
+        const chassis = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.7, 1.05, 5.4)), teamBodyMat);
+        chassis.position.y = 1.05;
+        const hood = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.4, 0.65, 2.0)), teamBodyMat);
+        hood.position.set(0, 1.45, 1.45);
+        hood.rotation.x = 0.22;
+        const cabin = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.15, 0.95, 2.3)), darkDeckMat);
+        cabin.position.set(0, 1.92, -0.25);
+        // Signature tall Octane rear wing spoiler
+        const strutGeo = built.trackGeometry(new THREE.BoxGeometry(0.18, 1.05, 0.35));
+        for (const sx of [-0.92, 0.92]) {
+          const st = new THREE.Mesh(strutGeo, steelMat);
+          st.position.set(sx, 1.95, -2.25);
+          car.add(st);
+        }
+        const spoiler = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(2.85, 0.18, 0.88)), teamMat);
+        spoiler.position.set(0, 2.52, -2.35);
+        // 4 chunky wheels with glowing team rim rings
+        const tireGeo = built.trackGeometry(new THREE.CylinderGeometry(0.68, 0.68, 0.62, 16));
+        tireGeo.rotateZ(Math.PI / 2);
+        const wheelRimGeo = built.trackGeometry(new THREE.TorusGeometry(0.45, 0.08, 6, 14));
+        wheelRimGeo.rotateY(Math.PI / 2);
+        for (const [wx, wz] of [[-1.48, -1.65], [1.48, -1.65], [-1.48, 1.7], [1.48, 1.7]]) {
+          const tire = new THREE.Mesh(tireGeo, built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 })));
+          tire.position.set(wx, 0.68, wz);
+          const wr = new THREE.Mesh(wheelRimGeo, teamMat);
+          wr.position.set(wx + (wx > 0 ? 0.32 : -0.32), 0.68, wz);
+          car.add(tire, wr);
+        }
+        // Twin glowing rear boost exhaust flames!
+        const flameGeo = built.trackGeometry(new THREE.ConeGeometry(0.32, 1.65, 10));
+        flameGeo.rotateX(-Math.PI / 2);
+        for (const fx of [-0.62, 0.62]) {
+          const flame = new THREE.Mesh(flameGeo, isBlueTeam ? neonOrangeMat : neonBlueMat);
+          flame.position.set(fx, 0.95, -3.45);
+          car.add(flame);
+        }
+        car.add(chassis, hood, cabin, spoiler);
+        car.rotation.x = -0.18;
+        car.position.y = 0.65;
+        sculp.add(car);
+      } else if (variant === 2) {
+        // 3. Giant Glowing Team Goal Frame with holographic energy net!
+        const postGeo = built.trackGeometry(new THREE.BoxGeometry(0.55, 5.2, 0.55));
+        for (const gx of [-3.6, 3.6]) {
+          const post = new THREE.Mesh(postGeo, teamMat);
+          post.position.set(gx, 2.6, 0);
+          sculp.add(post);
+        }
+        const bar = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(7.75, 0.55, 0.55)), teamMat);
+        bar.position.set(0, 5.2, 0);
+        const netMat = built.trackMaterial(
+          new THREE.MeshBasicMaterial({
+            color: isBlueTeam ? 0x38bdf8 : 0xf97316,
+            transparent: true,
+            opacity: 0.24,
+            wireframe: true,
+          })
+        );
+        const net = new THREE.Mesh(built.trackGeometry(new THREE.BoxGeometry(7.2, 5.0, 2.8, 6, 4, 3)), netMat);
+        net.position.set(0, 2.5, -1.4);
+        sculp.add(bar, net);
+      } else {
+        // 4. Classic Golden 100% Full-Boost Energy Orb Pedestal!
+        const pad = new THREE.Mesh(built.trackGeometry(new THREE.CylinderGeometry(2.1, 2.4, 0.45, 6)), steelMat);
+        pad.position.y = 0.22;
+        const padGlow = new THREE.Mesh(built.trackGeometry(new THREE.TorusGeometry(1.8, 0.14, 6, 6)), goldBoostMat);
+        padGlow.rotation.x = Math.PI / 2;
+        padGlow.position.y = 0.46;
+        const orb = new THREE.Mesh(built.trackGeometry(new THREE.SphereGeometry(1.55, 20, 14)), goldBoostMat);
+        orb.position.y = 2.8;
+        const halo = new THREE.Mesh(
+          built.trackGeometry(new THREE.TorusGeometry(2.25, 0.12, 8, 24)),
+          built.trackMaterial(new THREE.MeshBasicMaterial({ color: 0xfef08a }))
+        );
+        halo.position.y = 2.8;
+        sculp.add(pad, padGlow, orb, halo);
+        built.animatedProps.push({ obj: orb, baseY: 2.8, phase: i * 0.7, speed: 2.2, bobAmp: 0.55 });
+      }
+
+      isl.add(sculp);
+      isl.position.set(px, py, pz);
+      built.group.add(isl);
+      built.animatedProps.push({ obj: isl, baseY: py, phase: i * 0.8, speed: 0.5, bobAmp: 0.35 });
+    }
+  }
+
   // === 2. FLUFFY MULTI-PUFF CLOUDS (single batched InstancedMesh = 1 draw call!) ===
-  if (theme.hasClouds && built.definition.theme !== 'blocks') {
+  if (theme.hasClouds && built.definition.theme !== 'blocks' && built.definition.theme !== 'lego') {
     const cloudMat = built.trackMaterial(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 }));
     const puffGeo = built.trackGeometry(new THREE.SphereGeometry(2.8, 10, 8));
     const offsets: Array<[number, number, number, number]> = [

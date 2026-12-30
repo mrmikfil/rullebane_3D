@@ -11,7 +11,7 @@ export type GameState =
 
 export type Difficulty = 'easy' | 'medium' | 'hard';
 
-export type ThemeId = 'grass' | 'blocks' | 'space' | 'ice' | 'lava' | 'waterpark';
+export type ThemeId = 'grass' | 'blocks' | 'lego' | 'rocket' | 'space' | 'ice' | 'lava' | 'waterpark';
 
 export type ThemeChoice = ThemeId | 'random';
 
@@ -98,6 +98,8 @@ export type ObstacleKind =
   | 'stomper'
   | 'pendulum'
   | 'sliding_gate'
+  | 'spinning_wheel'
+  | 'windmill_blades'
   | 'wind_fan'
   | 'slow_zone'
   | 'sky_ring'

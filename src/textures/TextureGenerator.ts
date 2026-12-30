@@ -86,6 +86,11 @@ export class TextureGenerator {
   public readonly balloonTexture: THREE.CanvasTexture;
   public readonly auroraTexture: THREE.CanvasTexture;
   public readonly rainbowTexture: THREE.CanvasTexture;
+  public readonly hazardStripeTexture: THREE.CanvasTexture;
+  public readonly industrialDoorTexture: THREE.CanvasTexture;
+  public readonly legoMinifigFaceTexture: THREE.CanvasTexture;
+  public readonly rocketBallTexture: THREE.CanvasTexture;
+  public readonly rocketScoreboardTexture: THREE.CanvasTexture;
 
   constructor(lowPower = false) {
     this.lowPower = lowPower;
@@ -104,6 +109,11 @@ export class TextureGenerator {
     this.balloonTexture = this.createBalloonTexture();
     this.auroraTexture = this.createAuroraTexture();
     this.rainbowTexture = this.createRainbowTexture();
+    this.hazardStripeTexture = this.createHazardStripeTexture();
+    this.industrialDoorTexture = this.createIndustrialDoorTexture();
+    this.legoMinifigFaceTexture = this.createLegoMinifigFaceTexture();
+    this.rocketBallTexture = this.createRocketBallTexture();
+    this.rocketScoreboardTexture = this.createRocketScoreboardTexture();
   }
 
   /** Creates a bright glossy procedural studio/sky environment map for PBR clearcoat reflections. */
@@ -403,6 +413,67 @@ export class TextureGenerator {
       ctx.fillStyle = '#fde047';
       ctx.fillRect(14, 0, 6, 256);
       ctx.fillRect(236, 0, 6, 256);
+    } else if (theme === 'lego') {
+      // Glossy yellow & red studded LEGO plate bridge with blue side rail trim!
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillStyle = '#2563eb';
+      ctx.fillRect(0, 0, 26, 256);
+      ctx.fillRect(230, 0, 26, 256);
+      for (let row = 0; row < 8; row++) {
+        for (let col = 0; col < 8; col++) {
+          const cx = col * 32 + 16;
+          const cy = row * 32 + 16;
+          const isEdge = col === 0 || col === 7;
+          const isRedRow = !isEdge && (row === 3 || row === 4);
+          if (isRedRow) {
+            ctx.fillStyle = '#dc2626';
+            ctx.fillRect(col * 32, row * 32, 32, 32);
+          }
+          ctx.fillStyle = 'rgba(0,0,0,0.22)';
+          ctx.beginPath();
+          ctx.arc(cx + 2, cy + 2, 10, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = isEdge ? '#3b82f6' : isRedRow ? '#ef4444' : '#fde047';
+          ctx.beginPath();
+          ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.42)';
+          ctx.beginPath();
+          ctx.arc(cx - 3, cy - 3, 4.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    } else if (theme === 'rocket') {
+      // Rocket League dark steel hex-grid tech ramp with glowing blue & orange rails!
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.strokeStyle = 'rgba(148,163,184,0.28)';
+      ctx.lineWidth = 3;
+      for (let y = 0; y < 256; y += 32) {
+        ctx.fillStyle = y % 64 === 0 ? '#1e293b' : '#162033';
+        ctx.fillRect(22, y + 2, 212, 28);
+        ctx.strokeRect(22, y + 2, 212, 28);
+      }
+      // Subtle forward glowing chevron markings
+      ctx.strokeStyle = 'rgba(250,204,21,0.45)';
+      ctx.lineWidth = 5;
+      for (let y = 24; y < 256; y += 84) {
+        ctx.beginPath();
+        ctx.moveTo(78, y + 28);
+        ctx.lineTo(128, y);
+        ctx.lineTo(178, y + 28);
+        ctx.stroke();
+      }
+      // Neon Blue left rail & Neon Orange right rail
+      ctx.fillStyle = '#0ea5e9';
+      ctx.fillRect(0, 0, 18, 256);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(5, 0, 6, 256);
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(238, 0, 18, 256);
+      ctx.fillStyle = '#ffedd5';
+      ctx.fillRect(245, 0, 6, 256);
     } else {
       return this.woodBridgeTexture;
     }
@@ -594,6 +665,8 @@ export class TextureGenerator {
     const palette: Record<ThemeId, [string, string, string]> = {
       grass: ['#4c280e', '#7c471b', '#c28840'], // rich glossy mud
       blocks: ['#4a3219', '#5c3d20', '#6b4726'],
+      lego: ['#0284c7', '#38bdf8', '#bae6fd'], // glossy trans-blue LEGO water studs
+      rocket: ['#7c2d12', '#f97316', '#38bdf8'], // neon stadium slowdown holo-grid
       waterpark: ['#ec4899', '#f9a8d4', '#ffffff'], // frothy foam puddle
       ice: ['#7dd3fc', '#e0f2fe', '#ffffff'], // deep snow drift
       space: ['#15803d', '#4ade80', '#d9f99d'], // glowing alien slime
@@ -1160,6 +1233,93 @@ export class TextureGenerator {
         ctx.fillStyle = petal;
         ctx.fillRect(fc * px + 8, fr * px + 6, 16, 12);
       }
+    } else if (theme === 'lego') {
+      // Iconic glossy green LEGO Baseplate with 8x8 3D-shaded circular studs, red/blue trim & yellow center dashes!
+      ctx.fillStyle = '#16a34a';
+      ctx.fillRect(0, 0, 512, 512);
+      const cell = 64;
+      for (let row = 0; row < 8; row++) {
+        for (let col = 0; col < 8; col++) {
+          let base = '#16a34a';
+          let cap = '#22c55e';
+          if (col === 0) {
+            base = '#dc2626';
+            cap = '#ef4444';
+          } else if (col === 7) {
+            base = '#2563eb';
+            cap = '#3b82f6';
+          } else if ((col === 3 || col === 4) && (row === 1 || row === 2 || row === 5 || row === 6)) {
+            base = '#eab308';
+            cap = '#fde047';
+          }
+          ctx.fillStyle = base;
+          ctx.fillRect(col * cell, row * cell, cell, cell);
+          ctx.strokeStyle = 'rgba(0,0,0,0.16)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(col * cell + 1, row * cell + 1, cell - 2, cell - 2);
+          const cx = col * cell + 32;
+          const cy = row * cell + 32;
+          ctx.fillStyle = 'rgba(0,0,0,0.28)';
+          ctx.beginPath();
+          ctx.arc(cx + 4, cy + 5, 20, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = base;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 20, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = cap;
+          ctx.beginPath();
+          ctx.arc(cx - 1, cy - 1, 16.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.42)';
+          ctx.beginPath();
+          ctx.arc(cx - 6, cy - 6, 7.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    } else if (theme === 'rocket') {
+      // Rocket League DFH Stadium Circuit pitch: mowed emerald stripes, crisp white pitch lines & NEON BLUE / ORANGE edges!
+      for (let y = 0; y < 512; y += 64) {
+        ctx.fillStyle = (y / 64) % 2 === 0 ? '#15803d' : '#1b9347';
+        ctx.fillRect(0, y, 512, 64);
+      }
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = 2;
+      for (let y = 0; y < 512; y += 64) {
+        for (let x = 32; x < 480; x += 64) {
+          ctx.strokeRect(x, y, 64, 64);
+        }
+      }
+      ctx.fillStyle = 'rgba(248,250,252,0.88)';
+      ctx.fillRect(46, 0, 10, 512);
+      ctx.fillRect(456, 0, 10, 512);
+      ctx.fillRect(249, 28, 14, 180);
+      ctx.fillRect(249, 284, 14, 180);
+      ctx.strokeStyle = 'rgba(254,240,138,0.34)';
+      ctx.lineWidth = 6;
+      for (const cy of [128, 384]) {
+        ctx.beginPath();
+        ctx.moveTo(190, cy + 36);
+        ctx.lineTo(256, cy - 20);
+        ctx.lineTo(322, cy + 36);
+        ctx.stroke();
+      }
+      const lg = ctx.createLinearGradient(0, 0, 52, 0);
+      lg.addColorStop(0, '#0ea5e9');
+      lg.addColorStop(0.55, '#38bdf8');
+      lg.addColorStop(1, 'rgba(56,189,248,0)');
+      ctx.fillStyle = lg;
+      ctx.fillRect(0, 0, 52, 512);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(6, 0, 8, 512);
+      const rg = ctx.createLinearGradient(460, 0, 512, 0);
+      rg.addColorStop(0, 'rgba(249,115,22,0)');
+      rg.addColorStop(0.45, '#f97316');
+      rg.addColorStop(1, '#fb923c');
+      ctx.fillStyle = rg;
+      ctx.fillRect(460, 0, 52, 512);
+      ctx.fillStyle = '#ffedd5';
+      ctx.fillRect(498, 0, 8, 512);
     } else if (theme === 'grass') {
       const g = ctx.createLinearGradient(0, 0, 512, 0);
       g.addColorStop(0, '#16a34a');
@@ -1334,7 +1494,36 @@ export class TextureGenerator {
     const [canvas, ctx] = makeCanvas(256, 256);
     ctx.fillStyle = '#808080';
     ctx.fillRect(0, 0, 256, 256);
-    if (theme === 'lava' || theme === 'space' || theme === 'waterpark') {
+    if (theme === 'lego') {
+      // Crisp 8x8 circular stud height map so light pops on every LEGO stud!
+      for (let row = 0; row < 8; row++) {
+        for (let col = 0; col < 8; col++) {
+          const cx = col * 32 + 16;
+          const cy = row * 32 + 16;
+          ctx.fillStyle = '#525252';
+          ctx.beginPath();
+          ctx.arc(cx, cy, 11.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#e2e2e2';
+          ctx.beginPath();
+          ctx.arc(cx, cy, 9.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    } else if (theme === 'rocket') {
+      for (let y = 0; y < 256; y += 32) {
+        ctx.fillStyle = (y / 32) % 2 === 0 ? '#787878' : '#8a8a8a';
+        ctx.fillRect(0, y, 256, 32);
+      }
+      ctx.strokeStyle = '#525252';
+      ctx.lineWidth = 2;
+      for (let i = 0; i <= 256; i += 32) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0); ctx.lineTo(i, 256);
+        ctx.moveTo(0, i); ctx.lineTo(256, i);
+        ctx.stroke();
+      }
+    } else if (theme === 'lava' || theme === 'space' || theme === 'waterpark') {
       ctx.strokeStyle = '#383838';
       ctx.lineWidth = 4;
       for (let i = 0; i <= 256; i += 64) {
@@ -1383,6 +1572,46 @@ export class TextureGenerator {
           ctx.fillRect(col * px, row * px, px, px);
         }
       }
+    } else if (theme === 'lego') {
+      // Stacked glossy colorful LEGO bricks on track sides!
+      const brickCols = ['#dc2626', '#2563eb', '#facc15', '#16a34a', '#f97316'];
+      const bh = 32;
+      const bw = 64;
+      for (let row = 0; row < 4; row++) {
+        const off = (row % 2) * 32;
+        for (let x = -32; x < 288; x += bw) {
+          const ci = (row * 3 + Math.abs(Math.floor(x / bw))) % brickCols.length;
+          ctx.fillStyle = brickCols[ci];
+          ctx.fillRect(x + off, row * bh, bw, bh);
+          ctx.fillStyle = 'rgba(255,255,255,0.22)';
+          ctx.fillRect(x + off + 2, row * bh + 2, bw - 4, 6);
+          ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x + off + 1, row * bh + 1, bw - 2, bh - 2);
+        }
+      }
+    } else if (theme === 'rocket') {
+      // Dark carbon-steel stadium wall with glowing alternating Neon Blue & Orange LED strips!
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, 256, 128);
+      ctx.fillStyle = '#1e293b';
+      for (let x = 0; x < 256; x += 64) {
+        ctx.fillRect(x + 4, 18, 56, 92);
+      }
+      for (let x = 0; x < 256; x += 128) {
+        ctx.fillStyle = '#0ea5e9';
+        ctx.fillRect(x, 0, 62, 16);
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillRect(x + 6, 4, 50, 6);
+        ctx.fillStyle = '#f97316';
+        ctx.fillRect(x + 64, 0, 62, 16);
+        ctx.fillStyle = '#ffedd5';
+        ctx.fillRect(x + 70, 4, 50, 6);
+      }
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(0, 114, 128, 8);
+      ctx.fillStyle = '#fb923c';
+      ctx.fillRect(128, 114, 128, 8);
     } else if (theme === 'grass') {
       ctx.fillStyle = '#78350f';
       ctx.fillRect(0, 0, 256, 128);
@@ -1441,6 +1670,17 @@ export class TextureGenerator {
       g.addColorStop(0.56, '#7dd3fc');
       g.addColorStop(0.75, '#fef9c3');
       g.addColorStop(1, '#bae6fd');
+    } else if (theme === 'lego') {
+      g.addColorStop(0, '#0284c7');
+      g.addColorStop(0.38, '#38bdf8');
+      g.addColorStop(0.72, '#bae6fd');
+      g.addColorStop(1, '#fef9c3');
+    } else if (theme === 'rocket') {
+      g.addColorStop(0, '#050a18');
+      g.addColorStop(0.36, '#0f1f42');
+      g.addColorStop(0.68, '#1e3a8a');
+      g.addColorStop(0.86, '#1d4ed8');
+      g.addColorStop(1, '#0f172a');
     } else if (theme === 'blocks') {
       g.addColorStop(0, '#2563eb');
       g.addColorStop(0.42, '#60a5fa');
@@ -1482,6 +1722,32 @@ export class TextureGenerator {
         ctx.beginPath();
         ctx.ellipse((i * 155 + 60) % 1024, 285 + (i % 3) * 24, 95, 22, 0, 0, Math.PI * 2);
         ctx.fill();
+      }
+    } else if (theme === 'rocket') {
+      // Sweeping blue & orange stadium spotlight glows across twilight sky!
+      const glowB = ctx.createRadialGradient(220, 420, 20, 220, 420, 300);
+      glowB.addColorStop(0, 'rgba(56,189,248,0.52)');
+      glowB.addColorStop(1, 'rgba(56,189,248,0)');
+      ctx.fillStyle = glowB;
+      ctx.fillRect(0, 80, 560, 432);
+      const glowO = ctx.createRadialGradient(800, 420, 20, 800, 420, 300);
+      glowO.addColorStop(0, 'rgba(249,115,22,0.52)');
+      glowO.addColorStop(1, 'rgba(249,115,22,0)');
+      ctx.fillStyle = glowO;
+      ctx.fillRect(460, 80, 564, 432);
+      ctx.strokeStyle = 'rgba(148,163,184,0.14)';
+      ctx.lineWidth = 2;
+      for (let x = 0; x <= 1024; x += 64) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, 512);
+        ctx.stroke();
+      }
+      for (let y = 0; y <= 384; y += 48) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(1024, y);
+        ctx.stroke();
       }
     } else if (theme === 'blocks') {
       ctx.fillStyle = 'rgba(254,240,138,0.3)';
@@ -1859,5 +2125,173 @@ export class TextureGenerator {
     this.balloonTexture.dispose();
     this.auroraTexture.dispose();
     this.rainbowTexture.dispose();
+    this.hazardStripeTexture.dispose();
+    this.industrialDoorTexture.dispose();
+    this.legoMinifigFaceTexture.dispose();
+    this.rocketBallTexture.dispose();
+    this.rocketScoreboardTexture.dispose();
+  }
+
+  private createHazardStripeTexture(): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(256, 256);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#111827';
+    for (let x = -256; x < 512; x += 64) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + 32, 0);
+      ctx.lineTo(x - 224, 256);
+      ctx.lineTo(x - 256, 256);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(5, 5, 246, 246);
+    return finalizeTexture(canvas, 1, 1, true);
+  }
+
+  private createIndustrialDoorTexture(): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(256, 256);
+    const g = ctx.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0, '#475569');
+    g.addColorStop(0.5, '#334155');
+    g.addColorStop(1, '#1e293b');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 18;
+    ctx.strokeRect(9, 9, 238, 238);
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(20, 20, 216, 216);
+    for (const ry of [68, 128, 188]) {
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(24, ry - 9, 208, 18);
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(24, ry - 7, 208, 5);
+    }
+    ctx.fillStyle = '#cbd5e1';
+    for (const [bx, by] of [[34, 34], [222, 34], [34, 222], [222, 222], [34, 128], [222, 128]]) {
+      ctx.beginPath();
+      ctx.arc(bx, by, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(bx - 3, by - 1, 6, 2);
+      ctx.fillStyle = '#cbd5e1';
+    }
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(114, 48, 28, 160);
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(120, 56, 16, 62);
+    ctx.fillStyle = '#fb923c';
+    ctx.fillRect(120, 138, 16, 62);
+    return finalizeTexture(canvas, 1, 1, true);
+  }
+
+  private createLegoMinifigFaceTexture(): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(128, 128);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(50, 52, 6.2, 0, Math.PI * 2);
+    ctx.arc(78, 52, 6.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(48, 50, 2.1, 0, Math.PI * 2);
+    ctx.arc(76, 50, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(64, 62, 20, 0.25 * Math.PI, 0.75 * Math.PI);
+    ctx.stroke();
+    return finalizeTexture(canvas, 1, 1, true);
+  }
+
+  private createRocketBallTexture(): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(256, 128);
+    const g = ctx.createLinearGradient(0, 0, 256, 128);
+    g.addColorStop(0, '#cbd5e1');
+    g.addColorStop(0.5, '#f8fafc');
+    g.addColorStop(1, '#94a3b8');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 4;
+    for (let x = 0; x <= 256; x += 32) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0); ctx.lineTo(x + 16, 64); ctx.lineTo(x, 128);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(0, 64); ctx.lineTo(256, 64);
+    ctx.stroke();
+    ctx.strokeStyle = '#0ea5e9';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(64, 64, 24, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#f97316';
+    ctx.beginPath();
+    ctx.arc(192, 64, 24, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#e0f2fe';
+    ctx.beginPath();
+    ctx.arc(64, 64, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffedd5';
+    ctx.beginPath();
+    ctx.arc(192, 64, 7, 0, Math.PI * 2);
+    ctx.fill();
+    return finalizeTexture(canvas, 1, 1, true);
+  }
+
+  private createRocketScoreboardTexture(): THREE.CanvasTexture {
+    const [canvas, ctx] = makeCanvas(512, 192);
+    ctx.fillStyle = '#090d1a';
+    ctx.fillRect(0, 0, 512, 192);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, 504, 184);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(14, 14, 484, 34);
+    ctx.fillStyle = '#fde047';
+    ctx.font = 'bold 20px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('⚡ ROCKET ARENA CUP ⚡', 256, 38);
+    ctx.fillStyle = '#0369a1';
+    ctx.fillRect(22, 62, 166, 108);
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(22, 62, 166, 108);
+    ctx.fillStyle = '#bae6fd';
+    ctx.font = 'bold 22px system-ui, sans-serif';
+    ctx.fillText('BLUE', 105, 96);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 62px system-ui, sans-serif';
+    ctx.fillText('3', 105, 156);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(198, 72, 116, 88);
+    ctx.strokeStyle = '#facc15';
+    ctx.strokeRect(198, 72, 116, 88);
+    ctx.fillStyle = '#fef08a';
+    ctx.font = 'bold 34px system-ui, sans-serif';
+    ctx.fillText('02:34', 256, 128);
+    ctx.fillStyle = '#c2410c';
+    ctx.fillRect(324, 62, 166, 108);
+    ctx.strokeStyle = '#fb923c';
+    ctx.strokeRect(324, 62, 166, 108);
+    ctx.fillStyle = '#fed7aa';
+    ctx.font = 'bold 22px system-ui, sans-serif';
+    ctx.fillText('ORANGE', 407, 96);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 62px system-ui, sans-serif';
+    ctx.fillText('3', 407, 156);
+    return finalizeTexture(canvas, 1, 1, true);
   }
 }

@@ -488,6 +488,9 @@ export function generateLevel(options: {
       case 'smash_stack':
       case 'bowling_pins':
         return Math.max(obs.width * 0.55, 2.3);
+      case 'spinning_wheel':
+      case 'windmill_blades':
+        return Math.max(obs.width * 0.54, 2.6);
       case 'tall_spinner':
       case 'sweeper':
       case 'pendulum':
@@ -540,7 +543,7 @@ export function generateLevel(options: {
   // Independent Fisher-Yates shuffled bag for straight-segment obstacles (zero back-to-back repeats!)
   const straightObsSource =
     difficulty === 'easy'
-      ? ['bowling_pins', 'smash_stack', 'slalom_bumper', 'boost_pad', 'jump_pad', 'wind_fan']
+      ? ['bowling_pins', 'smash_stack', 'slalom_bumper', 'boost_pad', 'jump_pad', 'wind_fan', 'spinning_wheel', 'windmill_blades']
       : [
           'bowling_pins',
           'smash_stack',
@@ -550,6 +553,8 @@ export function generateLevel(options: {
           'tall_spinner',
           'pendulum',
           'sliding_gate',
+          'spinning_wheel',
+          'windmill_blades',
           'sweeper',
           'pusher_wall',
           'boost_pad',
@@ -1036,10 +1041,14 @@ export function generateLevel(options: {
           const pNext = seg.samples[Math.min(seg.samples.length - 1, midIdx + 1)];
           const pMid = seg.samples[midIdx];
           const tYaw = Math.atan2(-(pNext.x - pPrev.x), -(pNext.z - pPrev.z));
-          const soloPool: Array<'tall_spinner' | 'sweeper' | 'sliding_gate' | 'stomper' | 'pusher_wall'> =
+          const soloPool: Array<'tall_spinner' | 'sweeper' | 'sliding_gate' | 'stomper' | 'pusher_wall' | 'windmill_blades'> =
             difficulty === 'easy'
-              ? ['sweeper', 'sliding_gate', 'stomper', 'pusher_wall']
-              : ['tall_spinner', 'sweeper', 'sliding_gate', 'stomper', 'pusher_wall'];
+              ? width >= 3.2
+                ? ['sweeper', 'sliding_gate', 'stomper', 'pusher_wall', 'windmill_blades']
+                : ['sweeper', 'sliding_gate', 'stomper', 'pusher_wall']
+              : width >= 3.2
+                ? ['tall_spinner', 'sweeper', 'sliding_gate', 'stomper', 'pusher_wall', 'windmill_blades']
+                : ['tall_spinner', 'sweeper', 'sliding_gate', 'stomper', 'pusher_wall'];
           const ok = obsRng.pick(soloPool);
           seg.obstacles.push({
             id: `obs_${obsIdCounter++}`,
@@ -1050,10 +1059,19 @@ export function generateLevel(options: {
               z: pMid.z,
             },
             yaw: tYaw,
-            width: ok === 'pusher_wall' ? width * 0.42 : ok === 'stomper' ? Math.min(2.4, width * 0.56) : width * 0.86,
-            speed: ok === 'stomper' ? (difficulty === 'hard' ? 2.95 : 1.7) : difficulty === 'hard' ? 2.1 : 1.1,
+            width: ok === 'pusher_wall' ? width * 0.42 : ok === 'stomper' ? Math.min(2.4, width * 0.56) : ok === 'windmill_blades' ? width * 0.9 : width * 0.86,
+            speed:
+              ok === 'stomper'
+                ? difficulty === 'hard'
+                  ? 2.95
+                  : 1.7
+                : ok === 'windmill_blades'
+                  ? (difficulty === 'easy' ? 1.15 : difficulty === 'medium' ? 1.55 : 2.15) * (obsRng.chance(0.5) ? 1 : -1)
+                  : difficulty === 'hard'
+                    ? 2.1
+                    : 1.1,
             phase: obsRng.range(0, Math.PI * 2),
-            range: width * 0.34,
+            range: ok === 'windmill_blades' ? width * 0.45 : width * 0.34,
           });
         }
         const starPositions = is180 ? [5, 10, 15] : [4, 7, 10];
@@ -1082,10 +1100,14 @@ export function generateLevel(options: {
           const pNext = seg.samples[Math.min(seg.samples.length - 1, midIdx + 1)];
           const pMid = seg.samples[midIdx];
           const tYaw = Math.atan2(-(pNext.x - pPrev.x), -(pNext.z - pPrev.z));
-          const soloPool: Array<'tall_spinner' | 'sweeper' | 'sliding_gate' | 'stomper' | 'pusher_wall'> =
+          const soloPool: Array<'tall_spinner' | 'sweeper' | 'sliding_gate' | 'stomper' | 'pusher_wall' | 'windmill_blades'> =
             difficulty === 'easy'
-              ? ['sweeper', 'sliding_gate', 'stomper', 'pusher_wall']
-              : ['tall_spinner', 'sweeper', 'sliding_gate', 'stomper', 'pusher_wall'];
+              ? cWidth >= 3.2
+                ? ['sweeper', 'sliding_gate', 'stomper', 'pusher_wall', 'windmill_blades']
+                : ['sweeper', 'sliding_gate', 'stomper', 'pusher_wall']
+              : cWidth >= 3.2
+                ? ['tall_spinner', 'sweeper', 'sliding_gate', 'stomper', 'pusher_wall', 'windmill_blades']
+                : ['tall_spinner', 'sweeper', 'sliding_gate', 'stomper', 'pusher_wall'];
           const ok = obsRng.pick(soloPool);
           seg.obstacles.push({
             id: `obs_${obsIdCounter++}`,
@@ -1096,10 +1118,19 @@ export function generateLevel(options: {
               z: pMid.z,
             },
             yaw: tYaw,
-            width: ok === 'pusher_wall' ? cWidth * 0.42 : ok === 'stomper' ? Math.min(2.4, cWidth * 0.56) : cWidth * 0.86,
-            speed: ok === 'stomper' ? (difficulty === 'hard' ? 2.95 : 1.7) : difficulty === 'hard' ? 2.1 : 1.1,
+            width: ok === 'pusher_wall' ? cWidth * 0.42 : ok === 'stomper' ? Math.min(2.4, cWidth * 0.56) : ok === 'windmill_blades' ? cWidth * 0.9 : cWidth * 0.86,
+            speed:
+              ok === 'stomper'
+                ? difficulty === 'hard'
+                  ? 2.95
+                  : 1.7
+                : ok === 'windmill_blades'
+                  ? (difficulty === 'easy' ? 1.15 : difficulty === 'medium' ? 1.55 : 2.15) * (obsRng.chance(0.5) ? 1 : -1)
+                  : difficulty === 'hard'
+                    ? 2.1
+                    : 1.1,
             phase: obsRng.range(0, Math.PI * 2),
-            range: cWidth * 0.34,
+            range: ok === 'windmill_blades' ? cWidth * 0.45 : cWidth * 0.34,
           });
         }
         const starCount = rng.int(2, 3);
@@ -1730,15 +1761,15 @@ export function generateLevel(options: {
       );
     } else if (kind === 'gauntlet') {
       // Spaced-out corridor with 2-3 INDEPENDENTLY SHUFFLED moving obstacles (zero cramped overlap!)
-      const len = layoutRng.range(24, 42);
-      const obsCount = len > 34 ? 3 : 2;
+      const len = layoutRng.range(26, 44);
+      const obsCount = len > 35 ? 3 : 2;
       const width = difficulty === 'easy' ? Math.max(varyW(baseWidth, 0.9, 1.15), 8.6) : varyW(baseWidth + 1.2, 0.9, 1.22);
       const seg = buildSegmentBase('gauntlet', len, width, 0, 0);
       const speedMul = difficulty === 'easy' ? 0.62 : difficulty === 'medium' ? 1.05 : 1.95;
-      const obsPool: Array<'pendulum' | 'stomper' | 'sliding_gate' | 'pusher_wall' | 'sweeper' | 'tall_spinner' | 'wind_fan'> =
+      const obsPool: Array<'pendulum' | 'stomper' | 'sliding_gate' | 'spinning_wheel' | 'windmill_blades' | 'pusher_wall' | 'sweeper' | 'tall_spinner' | 'wind_fan'> =
         difficulty === 'easy'
           ? ['stomper', 'pendulum', 'sliding_gate', 'wind_fan', 'pusher_wall', 'sweeper']
-          : ['tall_spinner', 'stomper', 'pendulum', 'sliding_gate', 'wind_fan', 'pusher_wall', 'sweeper'];
+          : ['tall_spinner', 'stomper', 'pendulum', 'sliding_gate', 'spinning_wheel', 'windmill_blades', 'wind_fan', 'pusher_wall', 'sweeper'];
       for (let i = obsPool.length - 1; i > 0; i--) {
         const j = obsRng.int(0, i);
         const tmp = obsPool[i];
@@ -1769,7 +1800,7 @@ export function generateLevel(options: {
               ? seg.width * 0.42
               : okind === 'stomper'
                 ? Math.min(2.6, seg.width * 0.56)
-                : okind === 'sweeper' || okind === 'tall_spinner'
+                : okind === 'sweeper' || okind === 'tall_spinner' || okind === 'windmill_blades'
                   ? seg.width * 0.88
                   : seg.width,
           speed:
@@ -1785,9 +1816,17 @@ export function generateLevel(options: {
                   : difficulty === 'medium'
                     ? 1.85
                     : 3.0
-                : (okind === 'sweeper' || okind === 'tall_spinner' ? 1.0 : 1.25) * speedMul,
+                : okind === 'spinning_wheel'
+                  ? difficulty === 'easy'
+                    ? 1.15
+                    : difficulty === 'medium'
+                      ? 1.55
+                      : 2.15
+                  : okind === 'windmill_blades'
+                    ? (difficulty === 'easy' ? 1.15 : difficulty === 'medium' ? 1.55 : 2.15) * (obsRng.chance(0.5) ? 1 : -1)
+                    : (okind === 'sweeper' || okind === 'tall_spinner' ? 1.0 : 1.25) * speedMul,
           phase: okind === 'wind_fan' ? (obsRng.chance(0.5) ? 1 : -1) : obsRng.range(0, Math.PI * 2),
-          range: seg.width * 0.34,
+          range: okind === 'windmill_blades' ? seg.width * 0.45 : okind === 'spinning_wheel' ? seg.width : seg.width * 0.34,
         });
       }
       if (obsRng.chance(0.6)) {
@@ -2334,6 +2373,28 @@ export function generateLevel(options: {
           speed: difficulty === 'hard' ? 2.1 : 1.15,
           phase: obsRng.range(0, Math.PI * 2),
           range: 0,
+        });
+      } else if (chosenObs === 'spinning_wheel') {
+        seg.obstacles.push({
+          id: `obs_${obsIdCounter++}`,
+          kind: 'spinning_wheel',
+          position: { x: seg.start.x + fBefore.x * (len * 0.5), y: seg.start.y, z: seg.start.z + fBefore.z * (len * 0.5) },
+          yaw: seg.startYaw,
+          width: seg.width,
+          speed: difficulty === 'easy' ? 1.15 : difficulty === 'medium' ? 1.55 : 2.15,
+          phase: obsRng.range(0, Math.PI * 2),
+          range: seg.width,
+        });
+      } else if (chosenObs === 'windmill_blades') {
+        seg.obstacles.push({
+          id: `obs_${obsIdCounter++}`,
+          kind: 'windmill_blades',
+          position: { x: seg.start.x + fBefore.x * (len * 0.5), y: seg.start.y, z: seg.start.z + fBefore.z * (len * 0.5) },
+          yaw: seg.startYaw,
+          width: seg.width * 0.9,
+          speed: (difficulty === 'easy' ? 1.15 : difficulty === 'medium' ? 1.55 : 2.15) * (obsRng.chance(0.5) ? 1 : -1),
+          phase: obsRng.range(0, Math.PI * 2),
+          range: seg.width * 0.45,
         });
       } else if (chosenObs === 'pendulum' || chosenObs === 'sliding_gate') {
         seg.obstacles.push({

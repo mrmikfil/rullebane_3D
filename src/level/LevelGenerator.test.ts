@@ -15,7 +15,9 @@ describe('LevelGenerator', () => {
     expect(a.finishPosition).toEqual(b.finishPosition);
   });
 
-  it('generates 126 valid, non-NaN, solvable levels across all difficulties and themes', () => {
+  it('generates 168 valid, non-NaN, solvable levels across all difficulties and themes', () => {
+    let sawSpinningWheel = false;
+    let sawWindmillBlades = false;
     for (const diff of DIFFICULTIES) {
       for (const theme of ALL_THEMES) {
         const maxJump = computeMaxJumpDistance(diff, theme);
@@ -83,6 +85,10 @@ describe('LevelGenerator', () => {
               }
             }
             // Zero slow_zone / obstacle overlaps on ANY segment!
+            for (const obs of seg.obstacles) {
+              if (obs.kind === 'spinning_wheel') sawSpinningWheel = true;
+              if (obs.kind === 'windmill_blades') sawWindmillBlades = true;
+            }
             const slowZones = seg.obstacles.filter((o) => o.kind === 'slow_zone');
             const others = seg.obstacles.filter((o) => o.kind !== 'sky_ring');
             for (const sz of slowZones) {
@@ -102,7 +108,9 @@ describe('LevelGenerator', () => {
                             ? 2.4
                             : o.kind === 'stomper'
                               ? Math.max(o.width * 0.5, 1.7)
-                              : Math.max(o.width * 0.5, o.range * 0.5, 2.0);
+                              : o.kind === 'spinning_wheel' || o.kind === 'windmill_blades'
+                                ? Math.max(o.width * 0.54, 2.6)
+                                : Math.max(o.width * 0.5, o.range * 0.5, 2.0);
                 const d = Math.hypot(sz.position.x - o.position.x, sz.position.z - o.position.z);
                 expect(
                   d,
@@ -167,7 +175,9 @@ describe('LevelGenerator', () => {
         }
       }
     }
-  });
+    expect(sawSpinningWheel).toBe(true);
+    expect(sawWindmillBlades).toBe(true);
+  }, 15000);
 
   it('generates valid daily challenge levels deterministically by date', () => {
     const d1 = generateLevel({ difficulty: 'medium', levelNumber: 1, isDaily: true, dailyDate: '2026-12-30' });

@@ -39,7 +39,7 @@ export interface StoryLevelInfo {
 export const STORY_PROLOGUE = {
   title: 'Stjernejagten: Red Stjernekuglen!',
   speaker: 'kong_rulle' as StoryCharacterId,
-  text: 'Åh nej, {navn}! Den fjollede Drille-Sky Rumle nysede et kæmpe ATJUUU! Alle 6 magiske stjernekrystaller fløj ud i de 6 verdener — og Rumle løb væk med Konge-Kronen! Vil du trille ud og redde dem?',
+  text: 'Åh nej, {navn}! Den fjollede Drille-Sky Rumle nysede et kæmpe ATJUUU! Alle 8 magiske stjernekrystaller fløj ud i de 8 verdener — og Rumle løb væk med Konge-Kronen! Vil du trille ud og redde dem?',
 };
 
 export const STORY_WORLDS: StoryWorld[] = [
@@ -102,12 +102,74 @@ export const STORY_WORLDS: StoryWorld[] = [
       'Hihi, {navn}! Her kan du aldrig finde mig! Jeg har gemt Diamant-Krystallen dybt inde i Klods-Landet — ATJUUU! Ups, pas på Creeperen!',
     rescueTitle: 'Diamant-Krystallen er fundet!',
     rescueText:
-      'Se hvor den glitrer, {navn}! Flot klaret! Næste stop er de kæmpe rutsjebaner i Sol-Vandlandet!',
+      'Se hvor den glitrer, {navn}! Flot klaret! Næste stop er de kæmpe byggeklodser i LEGO-Land!',
+    crystalBonus: 35,
+  },
+  {
+    id: 'lego',
+    chapter: 3,
+    theme: 'lego',
+    name: 'LEGO-Land',
+    icon: '🧩',
+    crystalIcon: '🟡',
+    crystalName: 'Klods-Krystallen',
+    gradient: 'linear-gradient(135deg, #ef4444, #eab308)',
+    accentColor: '#fde047',
+    levels: [7, 8, 9],
+    finaleLevel: 9,
+    levelTitles: [
+      'Byg-og-Tril Byen!',
+      'Minifigur-Broen!',
+      'LEGO-Borgens Prøve!',
+    ],
+    levelMissions: [
+      'Se alle de store legoklodser og raketter!',
+      'Tril forbi den kæmpe smilende minifigur!',
+      'Klods-Krystallen venter ved LEGO-Borgen!',
+    ],
+    introTitle: 'Kapitel 3: LEGO-Land!',
+    introSpeaker: 'gnist',
+    introText:
+      'Klik-klak, {navn}! Hele verden er bygget af skinnende legoklodser, borge, dinoer og racerbiler! Tril efter stjernerne og find Klods-Krystallen!',
+    rescueTitle: 'Klods-Krystallen er reddet!',
+    rescueText:
+      'Super bygget og trillet, {navn}! Nu suser vi videre til det vilde turbo-stadion i Rocket Arena!',
+    crystalBonus: 35,
+  },
+  {
+    id: 'rocket',
+    chapter: 4,
+    theme: 'rocket',
+    name: 'Rocket Arena',
+    icon: '⚽',
+    crystalIcon: '⚡',
+    crystalName: 'Turbo-Krystallen',
+    gradient: 'linear-gradient(135deg, #0ea5e9, #f97316)',
+    accentColor: '#38bdf8',
+    levels: [10, 11, 12],
+    finaleLevel: 12,
+    levelTitles: [
+      'Afspark på Stadion!',
+      'Super-Boost Banen!',
+      'Rocket-Pokalens Finale!',
+    ],
+    levelMissions: [
+      'Varm op på banen mellem neon-lyset!',
+      'Giv den fuld turbo forbi raket-bilerne!',
+      'Score målet og red Turbo-Krystallen!',
+    ],
+    introTitle: 'Kapitel 4: Rocket Arena!',
+    introSpeaker: 'rumle',
+    introText:
+      'WROOOOM, {navn}! Jeg lånte en turbo-raket og fløj ind på det største stadion! Prøv om du kan score mål forbi mig og vinde Turbo-Krystallen!',
+    rescueTitle: 'MÅÅÅÅL! Turbo-Krystallen er reddet!',
+    rescueText:
+      'Sikke et drømmemål, {navn}! Nu plasker vi videre ud i de kæmpe rutsjebaner i Sol-Vandlandet!',
     crystalBonus: 35,
   },
   {
     id: 'waterpark',
-    chapter: 3,
+    chapter: 5,
     theme: 'waterpark',
     name: 'Sol-Vandlandet',
     icon: '🏖️',
@@ -115,8 +177,8 @@ export const STORY_WORLDS: StoryWorld[] = [
     crystalName: 'Bølge-Krystallen',
     gradient: 'linear-gradient(135deg, #06b6d4, #0369a1)',
     accentColor: '#67e8f9',
-    levels: [7, 8, 9],
-    finaleLevel: 9,
+    levels: [13, 14, 15],
+    finaleLevel: 15,
     levelTitles: [
       'Plask på rutsjebanen!',
       'Skum-Festen!',
@@ -138,7 +200,7 @@ export const STORY_WORLDS: StoryWorld[] = [
   },
   {
     id: 'ice',
-    chapter: 4,
+    chapter: 6,
     theme: 'ice',
     name: 'Krystal-Isriget',
     icon: '❄️',
@@ -146,8 +208,8 @@ export const STORY_WORLDS: StoryWorld[] = [
     crystalName: 'Sne-Krystallen',
     gradient: 'linear-gradient(135deg, #3b82f6, #1e3a8a)',
     accentColor: '#bae6fd',
-    levels: [10, 11, 12],
-    finaleLevel: 12,
+    levels: [16, 17, 18],
+    finaleLevel: 18,
     levelTitles: [
       'Glat som en pingvin!',
       'Nordlys-Broerne!',
@@ -169,7 +231,7 @@ export const STORY_WORLDS: StoryWorld[] = [
   },
   {
     id: 'space',
-    chapter: 5,
+    chapter: 7,
     theme: 'space',
     name: 'Stjerne-Rummet',
     icon: '🚀',
@@ -177,8 +239,8 @@ export const STORY_WORLDS: StoryWorld[] = [
     crystalName: 'Galakse-Krystallen',
     gradient: 'linear-gradient(135deg, #7c3aed, #1e1b4b)',
     accentColor: '#c084fc',
-    levels: [13, 14, 15],
-    finaleLevel: 15,
+    levels: [19, 20, 21],
+    finaleLevel: 21,
     levelTitles: [
       'Ud blandt stjernerne!',
       'Neon-Galaksen!',
@@ -195,12 +257,12 @@ export const STORY_WORLDS: StoryWorld[] = [
       '3, 2, 1 — afsted, {navn}! Her i rummet er bolden let som en fjer, så du kan lave kæmpe hop over galaksen for at nå Galakse-Krystallen!',
     rescueTitle: 'Galakse-Krystallen er reddet!',
     rescueText:
-      'Fantastisk, {navn}! Vi har 5 ud af 6 krystaller! Nu mangler vi kun Konge-Kronen på toppen af Vulkan-Bjerget!',
+      'Fantastisk, {navn}! Vi har 7 ud af 8 krystaller! Nu mangler vi kun Konge-Kronen på toppen af Vulkan-Bjerget!',
     crystalBonus: 35,
   },
   {
     id: 'lava',
-    chapter: 6,
+    chapter: 8,
     theme: 'lava',
     name: 'Vulkan-Bjerget',
     icon: '🌋',
@@ -208,8 +270,8 @@ export const STORY_WORLDS: StoryWorld[] = [
     crystalName: 'Konge-Kronen',
     gradient: 'linear-gradient(135deg, #ea580c, #7f1d1d)',
     accentColor: '#fde047',
-    levels: [16, 17, 18],
-    finaleLevel: 18,
+    levels: [22, 23, 24],
+    finaleLevel: 24,
     levelTitles: [
       'Op ad Vulkanen!',
       'Lava-Løbet!',
@@ -226,7 +288,7 @@ export const STORY_WORLDS: StoryWorld[] = [
       'Modigt, {navn}! Rumle gemmer sig på toppen af Vulkan-Bjerget — måske er han slet ikke sur, bare lidt forkølet! Rul helt i mål og red Konge-Kronen!',
     rescueTitle: 'KONGE-KRONEN ER REDDET! 🎉',
     rescueText:
-      'HURRA, {navn}! Du gav Rumle et varmt lommetørklæde, så nu smiler han igen og siger undskyld! Alle 6 stjernekrystaller lyser over RulleBane — du er hele verdens Stjerne-Helt!',
+      'HURRA, {navn}! Du gav Rumle et varmt lommetørklæde, så nu smiler han igen og siger undskyld! Alle 8 stjernekrystaller lyser over RulleBane — du er hele verdens Stjerne-Helt!',
     crystalBonus: 75,
   },
 ];
@@ -247,7 +309,8 @@ export function personalizeStory(text: string, playerName: string): string {
 
 export function getStoryLevel(levelNumber: number): StoryLevelInfo {
   const lvl = Math.max(1, Math.floor(levelNumber));
-  if (lvl <= 18) {
+  const maxStoryLevel = STORY_WORLDS.length * 3;
+  if (lvl <= maxStoryLevel) {
     const worldIdx = Math.floor((lvl - 1) / 3);
     const localIdx = (lvl - 1) % 3;
     const world = STORY_WORLDS[worldIdx];
@@ -258,7 +321,7 @@ export function getStoryLevel(levelNumber: number): StoryLevelInfo {
       missionLine: world.levelMissions[localIdx],
       isChapterStart: localIdx === 0,
       isWorldFinale: localIdx === 2,
-      isGrandFinale: lvl === 18,
+      isGrandFinale: lvl === maxStoryLevel,
       crystalBonus: localIdx === 2 ? world.crystalBonus : 0,
       isBonusWorld: false,
     };
@@ -268,7 +331,7 @@ export function getStoryLevel(levelNumber: number): StoryLevelInfo {
   return {
     levelNumber: lvl,
     world,
-    title: BONUS_TITLES[(lvl - 19) % BONUS_TITLES.length],
+    title: BONUS_TITLES[(lvl - (maxStoryLevel + 1)) % BONUS_TITLES.length],
     missionLine: `Bonus-eventyr i ${world.name} med Gnist og Rumle!`,
     isChapterStart: false,
     isWorldFinale: false,

@@ -9,10 +9,10 @@ import {
 import type { LevelRecord } from '../types';
 
 describe('StoryCatalog (Stjernejagten)', () => {
-  it('defines 6 unique contiguous story worlds covering levels 1..18', () => {
-    expect(STORY_WORLDS.length).toBe(6);
+  it('defines 8 unique contiguous story worlds covering levels 1..24', () => {
+    expect(STORY_WORLDS.length).toBe(8);
     const themes = new Set(STORY_WORLDS.map((w) => w.theme));
-    expect(themes.size).toBe(6);
+    expect(themes.size).toBe(8);
 
     const seenLevels: number[] = [];
     for (let i = 0; i < STORY_WORLDS.length; i++) {
@@ -22,31 +22,37 @@ describe('StoryCatalog (Stjernejagten)', () => {
       expect(w.finaleLevel).toBe(w.levels[2]);
       seenLevels.push(...w.levels);
     }
-    expect(seenLevels).toEqual(Array.from({ length: 18 }, (_, i) => i + 1));
+    expect(seenLevels).toEqual(Array.from({ length: 24 }, (_, i) => i + 1));
   });
 
-  it('resolves chapter starts, world finales, grand finale (18), and bonus levels (19+)', () => {
+  it('resolves chapter starts, world finales, grand finale (24), and bonus levels (25+)', () => {
     const l1 = getStoryLevel(1);
     expect(l1.isChapterStart).toBe(true);
     expect(l1.isWorldFinale).toBe(false);
     expect(l1.world.theme).toBe('grass');
 
-    const l6 = getStoryLevel(6);
-    expect(l6.isWorldFinale).toBe(true);
-    expect(l6.isGrandFinale).toBe(false);
-    expect(l6.world.theme).toBe('blocks');
-    expect(l6.crystalBonus).toBe(35);
+    const l9 = getStoryLevel(9);
+    expect(l9.isWorldFinale).toBe(true);
+    expect(l9.isGrandFinale).toBe(false);
+    expect(l9.world.theme).toBe('lego');
+    expect(l9.crystalBonus).toBe(35);
 
-    const l18 = getStoryLevel(18);
-    expect(l18.isWorldFinale).toBe(true);
-    expect(l18.isGrandFinale).toBe(true);
-    expect(l18.world.theme).toBe('lava');
-    expect(l18.crystalBonus).toBe(75);
+    const l12 = getStoryLevel(12);
+    expect(l12.isWorldFinale).toBe(true);
+    expect(l12.isGrandFinale).toBe(false);
+    expect(l12.world.theme).toBe('rocket');
+    expect(l12.crystalBonus).toBe(35);
 
-    const l22 = getStoryLevel(22);
-    expect(l22.isBonusWorld).toBe(true);
-    expect(l22.isWorldFinale).toBe(false);
-    expect(l22.title.length).toBeGreaterThan(3);
+    const l24 = getStoryLevel(24);
+    expect(l24.isWorldFinale).toBe(true);
+    expect(l24.isGrandFinale).toBe(true);
+    expect(l24.world.theme).toBe('lava');
+    expect(l24.crystalBonus).toBe(75);
+
+    const l27 = getStoryLevel(27);
+    expect(l27.isBonusWorld).toBe(true);
+    expect(l27.isWorldFinale).toBe(false);
+    expect(l27.title.length).toBeGreaterThan(3);
   });
 
   it('tracks rescued crystals, unlock status, and personalizes player names', () => {
@@ -56,12 +62,12 @@ describe('StoryCatalog (Stjernejagten)', () => {
       'easy:9': { completed: true, bestStars: 19, totalStarsInLevel: 22, bestTimeMs: 48000, allStarsCrown: false },
     };
     expect(getRescuedCrystals(records, 'medium').map((w) => w.id)).toEqual(['meadow', 'blocks']);
-    expect(getRescuedCrystals(records, 'easy').map((w) => w.id)).toEqual(['waterpark']);
+    expect(getRescuedCrystals(records, 'easy').map((w) => w.id)).toEqual(['lego']);
 
     expect(isWorldUnlocked(STORY_WORLDS[0], 1, false)).toBe(true);
     expect(isWorldUnlocked(STORY_WORLDS[1], 3, false)).toBe(false);
     expect(isWorldUnlocked(STORY_WORLDS[1], 4, false)).toBe(true);
-    expect(isWorldUnlocked(STORY_WORLDS[5], 1, true)).toBe(true);
+    expect(isWorldUnlocked(STORY_WORLDS[7], 1, true)).toBe(true);
 
     expect(personalizeStory('Hej {navn}! Velkommen, {navn}!', 'Jacob')).toBe(
       'Hej Jacob! Velkommen, Jacob!'

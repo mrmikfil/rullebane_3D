@@ -55,7 +55,7 @@ export function createBaseProfile(params: {
     unlockedBalls: ['classic'],
     unlockedTrails: ['none'],
     unlockedSounds: ['standard'],
-    unlockedThemes: ['grass', 'blocks', 'waterpark'],
+    unlockedThemes: ['grass', 'blocks', 'lego', 'rocket', 'waterpark'],
     equippedBall: 'classic',
     equippedTrail: 'none',
     equippedSound: 'standard',
@@ -134,7 +134,7 @@ function sanitizeProfile(raw: unknown): Profile | null {
   base.unlockedBalls = arrOr<BallSkinId>(raw.unlockedBalls, ['classic']);
   base.unlockedTrails = arrOr<TrailId>(raw.unlockedTrails, ['none']);
   base.unlockedSounds = arrOr<SoundPackId>(raw.unlockedSounds, ['standard']);
-  base.unlockedThemes = arrOr<ThemeId>(raw.unlockedThemes, ['grass', 'waterpark']);
+  base.unlockedThemes = arrOr<ThemeId>(raw.unlockedThemes, ['grass', 'blocks', 'lego', 'rocket', 'waterpark']);
 
   base.equippedBall =
     typeof raw.equippedBall === 'string' && base.unlockedBalls.includes(raw.equippedBall as BallSkinId)

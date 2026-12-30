@@ -42,6 +42,8 @@ export const SOUND_SHOP_ITEMS: ShopItem<SoundPackId>[] = [
 export const THEME_SHOP_ITEMS: ShopItem<ThemeId>[] = [
   { id: 'grass', category: 'themes', name: 'Græs-eng', icon: '🌿', price: 0, color: '#22c55e', description: 'Eventyr-eng' },
   { id: 'blocks', category: 'themes', name: 'Klodser', icon: '🧱', price: 0, color: '#65a30d', description: 'Minecraft-klodser!' },
+  { id: 'lego', category: 'themes', name: 'LEGO-Land', icon: '🧩', price: 0, color: '#ef4444', description: 'Legoklodser & figurer!' },
+  { id: 'rocket', category: 'themes', name: 'Rocket Arena', icon: '⚽', price: 0, color: '#f97316', description: 'Turbo stadion-bold!' },
   { id: 'waterpark', category: 'themes', name: 'Vandland', icon: '🌊', price: 0, color: '#06b6d4', description: 'Blå rutsjebaner' },
   { id: 'ice', category: 'themes', name: 'Is-verden', icon: '❄️', price: 60, color: '#38bdf8', description: 'Glat & sjov sne!' },
   { id: 'space', category: 'themes', name: 'Rummet', icon: '🚀', price: 95, color: '#6366f1', description: 'Høje rum-hop!' },
