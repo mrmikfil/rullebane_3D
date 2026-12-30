@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { computeMaxJumpDistance, generateLevel } from './LevelGenerator';
+import { ALL_THEMES } from './ThemeConfig';
+import type { Difficulty } from '../types';
+
+const DIFFICULTIES: Difficulty[] = ['easy', 'medium', 'hard'];
+
+describe('LevelGenerator', () => {
+  it('generates identical deterministic levels for the same difficulty and level number', () => {
+    const a = generateLevel({ difficulty: 'medium', levelNumber: 5, theme: 'space' });
+    const b = generateLevel({ difficulty: 'medium', levelNumber: 5, theme: 'space' });
+    expect(a.seed).toBe(b.seed);
+    expect(a.segments.length).toBe(b.segments.length);
+    expect(a.stars.length).toBe(b.stars.length);
+    expect(a.finishPosition).toEqual(b.finishPosition);
+  });
+
+  it('generates 105 valid, non-NaN, solvable levels across all difficulties and themes', () => {
+    for (const diff of DIFFICULTIES) {
+      for (const theme of ALL_THEMES) {
+        const maxJump = computeMaxJumpDistance(diff, theme);
+        for (let lvl = 1; lvl <= 7; lvl++) {
+          const def = generateLevel({ difficulty: diff, levelNumber: lvl, theme });
+
+          expect(def.segments.length).toBeGreaterThanOrEqual(8);
+          expect(def.stars.length).toBeGreaterThanOrEqual(15);
+          expect(def.stars.length).toBeLessThanOrEqual(30);
+          expect(def.checkpoints.length).toBeGreaterThanOrEqual(2);
+          expect(def.powerups.length).toBeGreaterThanOrEqual(1);
+
+          expect(Number.isFinite(def.finishPosition.x)).toBe(true);
+          expect(Number.isFinite(def.finishPosition.y)).toBe(true);
+          expect(Number.isFinite(def.finishPosition.z)).toBe(true);
+
+          for (const seg of def.segments) {
+            expect(Number.isFinite(seg.start.x)).toBe(true);
+            expect(Number.isFinite(seg.end.z)).toBe(true);
+            expect(seg.thickness).toBeGreaterThanOrEqual(0.5);
+            // Cumulative yaw stays within bounds so track never loops back onto itself
+            expect(Math.abs(seg.endYaw)).toBeLessThanOrEqual((63 * Math.PI) / 180);
+
+            if (seg.kind === 'gap' && seg.gapLength !== undefined) {
+              expect(seg.gapLength).toBeLessThanOrEqual(maxJump * 0.7);
+            }
+          }
+
+          // Track progresses monotonically toward -Z overall (no self-intersection)
+          for (let i = 1; i < def.segments.length; i++) {
+            expect(def.segments[i].end.z).toBeLessThan(def.segments[i - 1].end.z + 0.01);
+          }
+        }
+      }
+    }
+  });
+
+  it('generates valid daily challenge levels deterministically by date', () => {
+    const d1 = generateLevel({ difficulty: 'medium', levelNumber: 1, isDaily: true, dailyDate: '2026-12-30' });
+    const d2 = generateLevel({ difficulty: 'medium', levelNumber: 1, isDaily: true, dailyDate: '2026-12-30' });
+    expect(d1.seed).toBe(d2.seed);
+    expect(d1.isDaily).toBe(true);
+    expect(d1.dailyDate).toBe('2026-12-30');
+  });
+});

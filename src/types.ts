@@ -1,0 +1,238 @@
+export type GameState =
+  | 'PROFILE_SELECT'
+  | 'MENU'
+  | 'LEVEL_SELECT'
+  | 'PLAYING'
+  | 'PAUSED'
+  | 'LEVEL_COMPLETE'
+  | 'GAME_OVER'
+  | 'SHOP'
+  | 'PASS_AND_PLAY_RESULT';
+
+export type Difficulty = 'easy' | 'medium' | 'hard';
+
+export type ThemeId = 'grass' | 'space' | 'ice' | 'lava' | 'waterpark';
+
+export type ThemeChoice = ThemeId | 'random';
+
+export type BallSkinId =
+  | 'classic'
+  | 'football'
+  | 'basketball'
+  | 'rainbow'
+  | 'neon'
+  | 'lava'
+  | 'ice'
+  | 'disco'
+  | 'pixel'
+  | 'gold'
+  | 'smiley'
+  | 'ladybug';
+
+export type TrailId =
+  | 'none'
+  | 'rainbow'
+  | 'stardust'
+  | 'fire'
+  | 'bubbles'
+  | 'snowflakes';
+
+export type SoundPackId = 'standard' | 'cartoon' | 'retro' | 'space';
+
+export type PowerupType = 'magnet' | 'giant' | 'superjump';
+
+export type InputMode = 'keyboard' | 'gamepad' | 'touch';
+
+export type SegmentKind =
+  | 'start'
+  | 'straight'
+  | 'curve'
+  | 'ramp_up'
+  | 'ramp_down'
+  | 'bridge'
+  | 'gap'
+  | 'moving_platform_h'
+  | 'moving_platform_v'
+  | 'halfpipe'
+  | 'split_path'
+  | 'checkpoint'
+  | 'finish';
+
+export type ObstacleKind =
+  | 'jump_pad'
+  | 'boost_pad'
+  | 'pusher_wall'
+  | 'sweeper'
+  | 'bowling_pins'
+  | 'slalom_bumper';
+
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface ObstacleData {
+  id: string;
+  kind: ObstacleKind;
+  position: Vec3;
+  yaw: number;
+  width: number;
+  speed: number;
+  phase: number;
+  range: number;
+  pinCount?: number;
+}
+
+export interface StarData {
+  id: string;
+  position: Vec3;
+  collected?: boolean;
+}
+
+export interface PowerupData {
+  id: string;
+  type: PowerupType;
+  position: Vec3;
+}
+
+export interface MovingPlatformData {
+  id: string;
+  axis: 'horizontal' | 'vertical';
+  origin: Vec3;
+  yaw: number;
+  width: number;
+  length: number;
+  thickness: number;
+  amplitude: number;
+  speed: number;
+  phase: number;
+}
+
+export interface SegmentData {
+  index: number;
+  kind: SegmentKind;
+  start: Vec3;
+  end: Vec3;
+  startYaw: number;
+  endYaw: number;
+  width: number;
+  length: number;
+  thickness: number;
+  guardrails: 'both' | 'left' | 'right' | 'none';
+  elevationDelta: number;
+  /** Optional gap distance before solid deck starts (for gap / moving_platform) */
+  gapLength?: number;
+  /** Split path width offset for side branch */
+  branchWidth?: number;
+  /** Sub-steps for curved or ramp meshes (in world space, local tangent) */
+  curveSteps?: number;
+  /** Is this segment safe for respawning */
+  isCheckpoint?: boolean;
+  checkpointIndex?: number;
+  /** Center line points used for smooth progress & nearest track lookup */
+  samples: Vec3[];
+  obstacles: ObstacleData[];
+  movingPlatform?: MovingPlatformData;
+  /** Bounding circle radius around midpoint for fast overlap checks */
+  mid: Vec3;
+  boundingRadius: number;
+}
+
+export interface LevelDefinition {
+  seed: number;
+  seedString: string;
+  difficulty: Difficulty;
+  levelNumber: number;
+  isDaily: boolean;
+  dailyDate?: string;
+  theme: ThemeId;
+  segments: SegmentData[];
+  stars: StarData[];
+  powerups: PowerupData[];
+  checkpoints: { index: number; position: Vec3; yaw: number; segmentIndex: number }[];
+  startPosition: Vec3;
+  startYaw: number;
+  finishPosition: Vec3;
+  finishYaw: number;
+  totalLength: number;
+  completionBonus: number;
+}
+
+export interface LevelRecord {
+  bestTimeMs: number | null;
+  bestStars: number;
+  totalStarsInLevel: number;
+  completed: boolean;
+  allStarsCrown: boolean;
+}
+
+export interface Profile {
+  id: string;
+  name: string;
+  avatar: string;
+  color: string;
+  stars: number;
+  unlockedBalls: BallSkinId[];
+  unlockedTrails: TrailId[];
+  unlockedSounds: SoundPackId[];
+  unlockedThemes: ThemeId[];
+  equippedBall: BallSkinId;
+  equippedTrail: TrailId;
+  equippedSound: SoundPackId;
+  selectedTheme: ThemeChoice;
+  preferredDifficulty: Difficulty;
+  assistJump: boolean;
+  /** Unlocked highest level number per difficulty */
+  unlockedLevels: Record<Difficulty, number>;
+  /** Records keyed by `${difficulty}:${levelNumber}` or `daily:${date}` */
+  records: Record<string, LevelRecord>;
+  totalLevelsCompleted: number;
+  totalPinsKnocked: number;
+  updatedAt: number;
+}
+
+export interface GlobalSettings {
+  muted: boolean;
+  sfxVolume: number; // 0..1
+  rollVolume: number; // 0..1
+  debugMode: boolean;
+}
+
+export interface ProfileStoreData {
+  schemaVersion: 1;
+  profiles: Profile[];
+  activeProfileId: string | null;
+  settings: GlobalSettings;
+}
+
+export interface ShopItem<T extends string = string> {
+  id: T;
+  category: 'balls' | 'trails' | 'sounds' | 'themes';
+  name: string;
+  icon: string;
+  price: number;
+  color: string;
+  description: string;
+}
+
+export interface PassAndPlayEntry {
+  profileId: string;
+  name: string;
+  avatar: string;
+  color: string;
+  starsCollected: number;
+  timeMs: number;
+  finished: boolean;
+  falls: number;
+}
+
+export interface PassAndPlayState {
+  active: boolean;
+  difficulty: Difficulty;
+  levelNumber: number;
+  theme: ThemeId;
+  playerIds: string[];
+  currentTurnIndex: number;
+  results: PassAndPlayEntry[];
+}
